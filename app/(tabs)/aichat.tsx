@@ -2,7 +2,7 @@ import React, { memo, useState, useRef, useCallback, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, FlatList,
   StyleSheet, Keyboard,
-  KeyboardAvoidingView, Platform, PanResponder,
+  KeyboardAvoidingView, Platform, PanResponder, DeviceEventEmitter,
 } from 'react-native';
 import { LoadingIndicator } from '../../src/components/shared/LoadingIndicator';
 import { Image } from 'expo-image';
@@ -399,9 +399,28 @@ const AiChat = () => {
   ).current;
 
   // ── Scrolling ───────────────────────────────────────────────
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollToEnd = useCallback((animated = true) => {
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated }));
+    scrollTimerRef.current = setTimeout(() => {
+      if (nearBottom.current && !pendingReplyId.current) {
+        listRef.current?.scrollToEnd({ animated });
+      }
+    }, Platform.OS === 'web' ? 75 : 50);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (sending && nearBottom.current) {
+      scrollToEnd(true);
+    }
+  }, [sending, scrollToEnd]);
 
   // Long answers: land on the START of the reply. Short ones: stick to the bottom.
   const onItemLayout = useCallback((id: string, h: number) => {
@@ -465,6 +484,14 @@ const AiChat = () => {
       } catch {}
     });
     return unsub;
+  }, []);
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('watcher_ai_chat_synced', () => {
+      listConversations().then(setConversations).catch(() => {});
+      getUserMemory().then(setUserMemoryState).catch(() => {});
+    });
+    return () => sub.remove();
   }, []);
 
   // Sync latest AI memory and watched items whenever this tab is focused
@@ -913,6 +940,11 @@ const AiChat = () => {
           windowSize={7}
           initialNumToRender={8}
           onLayout={(e) => { listHeight.current = e.nativeEvent.layout.height; }}
+          onContentSizeChange={() => {
+            if (nearBottom.current && !pendingReplyId.current) {
+              scrollToEnd(false);
+            }
+          }}
           onScrollToIndexFailed={() => scrollToEnd()}
           scrollEventThrottle={64}
           onScroll={(e) => {

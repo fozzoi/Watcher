@@ -57,6 +57,13 @@ import { MovieDetailSkeleton } from '../../src/components/movie/MovieDetailSkele
 import MovieMediaGallery from '../../src/components/movie/MovieMediaGallery';
 import MovieTorrentModal from '../../src/components/movie/MovieTorrentModal';
 import { useAppTheme, getActiveGlowShadow, ACCENT_COLOR } from '../../src/theme';
+import {
+  buildDetailMediaKey,
+  DetailVibeEntry,
+  getDetailVibe,
+  listDetailVibes,
+  saveDetailVibe,
+} from '../../src/chatStorage';
 import { useImagePalette, warmPalette, warmPaletteForMedia, AMBIENT_PENDING_BG, AMBIENT_PENDING_BG_LIGHT } from '../../src/utils/colorExtractor';
 
 const TOP_BAR_PADDING = (StatusBar.currentHeight || 44) + 8;
@@ -567,6 +574,7 @@ const MovieAIPanel = React.memo(({
   renderSimilarItem,
   isAmbientActive,
 }: MovieAIPanelProps) => {
+  const router = useRouter();
   const { colors, isDark } = useAppTheme();
   const [aiTab, setAiTab] = useState<'lens' | 'chat' | 'vibe'>('lens');
   const [lensInsight, setLensInsight] = useState<any>(null);
@@ -575,8 +583,22 @@ const MovieAIPanel = React.memo(({
   const [aiRecommendations, setAiRecommendations] = useState<any[]>([]);
   const [loadingAi, setLoadingAi] = useState(false);
   const [vibeError, setVibeError] = useState<string | null>(null);
+  const [vibeHistory, setVibeHistory] = useState<DetailVibeEntry[]>([]);
+  const [showVibeHistory, setShowVibeHistory] = useState(false);
+  const [activeVibeSource, setActiveVibeSource] = useState<{
+    key: string;
+    title: string;
+    mediaId: number;
+    mediaType: 'movie' | 'tv';
+  } | null>(null);
   const lensControllerRef = useRef<AbortController | null>(null);
   const isMountedRef = useRef(true);
+
+  const resolvedMediaType: 'movie' | 'tv' =
+    movie?.media_type === 'tv' || (!movie?.release_date && Boolean(movie?.first_air_date))
+      ? 'tv'
+      : 'movie';
+  const currentVibeKey = movie?.id ? buildDetailMediaKey(resolvedMediaType, movie.id) : '';
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -585,6 +607,51 @@ const MovieAIPanel = React.memo(({
       lensControllerRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    setLensInsight(null);
+    setLensError(null);
+    setVibeError(null);
+    setShowVibeHistory(false);
+
+    if (!movie?.id) {
+      setAiRecommendations([]);
+      setVibeHistory([]);
+      setActiveVibeSource(null);
+      return;
+    }
+
+    let cancelled = false;
+    const loadSavedVibes = async () => {
+      const [savedForTitle, allHistory] = await Promise.all([
+        getDetailVibe(resolvedMediaType, movie.id),
+        listDetailVibes(),
+      ]);
+      if (cancelled || !isMountedRef.current) return;
+      setVibeHistory(allHistory);
+      if (savedForTitle?.items?.length) {
+        setAiRecommendations(savedForTitle.items);
+        setActiveVibeSource({
+          key: savedForTitle.key,
+          title: savedForTitle.title || movie.title || movie.name || '',
+          mediaId: savedForTitle.mediaId,
+          mediaType: savedForTitle.mediaType,
+        });
+      } else {
+        setAiRecommendations([]);
+        setActiveVibeSource(null);
+      }
+    };
+
+    void loadSavedVibes();
+    const sub = DeviceEventEmitter.addListener('watcher_ai_chat_synced', () => {
+      void loadSavedVibes();
+    });
+    return () => {
+      cancelled = true;
+      sub.remove();
+    };
+  }, [movie?.id, movie?.title, movie?.name, resolvedMediaType]);
 
   const fetchLensInsight = useCallback(async () => {
     if (!movie || (!movie.title && !movie.name)) return;
@@ -633,18 +700,38 @@ const MovieAIPanel = React.memo(({
     if (!movie || (!movie.title && !movie.name)) return;
     setLoadingAi(true);
     setVibeError(null);
+    setShowVibeHistory(false);
     try {
       const aiData = await getGeminiMoviesSimilarTo(
         movie.title || movie.name,
-        movie.media_type,
+        resolvedMediaType,
         movie.id,
-        { priority: 'high', throwOnError: true },
+        { priority: 'high', throwOnError: true, forceRefresh: aiRecommendations.length > 0 },
       );
       if (!isMountedRef.current) return;
       if (!aiData || aiData.length === 0) {
         setVibeError('No vibe recommendations found.');
+        setAiRecommendations([]);
+        return;
       }
-      setAiRecommendations(aiData || []);
+      setAiRecommendations(aiData);
+      const saved = await saveDetailVibe({
+        mediaId: Number(movie.id),
+        mediaType: resolvedMediaType,
+        title: movie.title || movie.name || '',
+        posterPath: movie.poster_path || null,
+        items: aiData,
+      });
+      if (saved && isMountedRef.current) {
+        setActiveVibeSource({
+          key: saved.key,
+          title: saved.title,
+          mediaId: saved.mediaId,
+          mediaType: saved.mediaType,
+        });
+        const allHistory = await listDetailVibes();
+        if (isMountedRef.current) setVibeHistory(allHistory);
+      }
     } catch (e: any) {
       if (!isMountedRef.current) return;
       const isTimeout =
@@ -660,7 +747,7 @@ const MovieAIPanel = React.memo(({
     } finally {
       if (isMountedRef.current) setLoadingAi(false);
     }
-  }, [movie]);
+  }, [movie, resolvedMediaType, aiRecommendations.length]);
 
   return (
     <View
@@ -769,6 +856,116 @@ const MovieAIPanel = React.memo(({
         />
       ) : (
         <View>
+          {(vibeHistory.length > 0 || aiRecommendations.length > 0) && !loadingAi && (
+            <View style={styles.vibeToolbarRow}>
+              <Text
+                style={[styles.vibeToolbarTitle, { color: isAmbientActive ? 'rgba(255, 255, 255, 0.70)' : colors.textSecondary }]}
+                numberOfLines={1}
+              >
+                {activeVibeSource && activeVibeSource.key !== currentVibeKey
+                  ? `Showing vibes for ${activeVibeSource.title}`
+                  : aiRecommendations.length > 0
+                    ? 'Saved vibe picks'
+                    : `${vibeHistory.length} saved in history`}
+              </Text>
+              <View style={styles.vibeToolbarActions}>
+                {activeVibeSource && activeVibeSource.key !== currentVibeKey && (
+                  <TouchableOpacity
+                    activeOpacity={0.75}
+                    style={[styles.vibeToolBtn, { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.10)' : colors.surfaceContainerHigh }]}
+                    onPress={() => router.push(`/movie/${activeVibeSource.mediaId}?media_type=${activeVibeSource.mediaType}` as any)}
+                  >
+                    <Feather name="external-link" size={11} color={isAmbientActive ? '#FFFFFF' : colors.primary} />
+                    <Text style={[styles.vibeToolBtnText, { color: isAmbientActive ? '#FFFFFF' : colors.primary }]}>Open</Text>
+                  </TouchableOpacity>
+                )}
+                {aiRecommendations.length > 0 && (
+                  <TouchableOpacity
+                    activeOpacity={0.75}
+                    style={[styles.vibeToolBtn, { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.10)' : colors.surfaceContainerHigh }]}
+                    onPress={fetchAiRecommendations}
+                  >
+                    <Feather name="rotate-cw" size={11} color={isAmbientActive ? '#FFFFFF' : colors.primary} />
+                    <Text style={[styles.vibeToolBtnText, { color: isAmbientActive ? '#FFFFFF' : colors.primary }]}>Refresh</Text>
+                  </TouchableOpacity>
+                )}
+                {vibeHistory.length > 0 && (
+                  <TouchableOpacity
+                    activeOpacity={0.75}
+                    style={[
+                      styles.vibeToolBtn,
+                      {
+                        backgroundColor: showVibeHistory
+                          ? (isAmbientActive ? 'rgba(255, 255, 255, 0.20)' : colors.badgeBg)
+                          : (isAmbientActive ? 'rgba(255, 255, 255, 0.10)' : colors.surfaceContainerHigh),
+                      },
+                    ]}
+                    onPress={() => setShowVibeHistory((prev) => !prev)}
+                  >
+                    <Ionicons name="time-outline" size={12} color={isAmbientActive ? '#FFFFFF' : colors.primary} />
+                    <Text style={[styles.vibeToolBtnText, { color: isAmbientActive ? '#FFFFFF' : colors.primary }]}>
+                      History ({vibeHistory.length})
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+          )}
+
+          {showVibeHistory && vibeHistory.length > 0 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginBottom: 12 }}
+              contentContainerStyle={{ gap: 8 }}
+            >
+              {vibeHistory.map((entry) => {
+                const isSelected = activeVibeSource?.key === entry.key;
+                const isCurrentPage = entry.key === currentVibeKey;
+                return (
+                  <TouchableOpacity
+                    key={entry.key}
+                    activeOpacity={0.8}
+                    style={[
+                      styles.vibeHistoryPill,
+                      {
+                        backgroundColor: isSelected
+                          ? (isAmbientActive ? 'rgba(255, 255, 255, 0.22)' : colors.badgeBg)
+                          : (isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainerHigh),
+                        borderColor: isSelected
+                          ? (isAmbientActive ? 'rgba(255, 255, 255, 0.35)' : colors.primary)
+                          : 'transparent',
+                      },
+                    ]}
+                    onPress={() => {
+                      setVibeError(null);
+                      setAiRecommendations(entry.items || []);
+                      setActiveVibeSource({
+                        key: entry.key,
+                        title: entry.title || 'Untitled',
+                        mediaId: entry.mediaId,
+                        mediaType: entry.mediaType,
+                      });
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.vibeHistoryPillText,
+                        { color: isSelected ? (isAmbientActive ? '#FFFFFF' : colors.primary) : (isAmbientActive ? 'rgba(255, 255, 255, 0.85)' : colors.text) },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {entry.title || `${entry.mediaType.toUpperCase()} #${entry.mediaId}`}{isCurrentPage ? ' •' : ''}
+                    </Text>
+                    <Text style={{ fontSize: 10, color: isAmbientActive ? 'rgba(255, 255, 255, 0.55)' : colors.textSecondary }}>
+                      {entry.items?.length || 0} picks
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          )}
+
           {loadingAi ? (
             <View style={{ flexDirection: 'row', gap: 10, paddingTop: 6 }}>
               {[1, 2, 3].map((i) => (
@@ -2423,6 +2620,47 @@ const styles = StyleSheet.create({
     backgroundColor: C.surface2,
   },
   aiGenerateText: { color: C.ai, fontSize: 13, fontWeight: '700' },
+  vibeToolbarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 10,
+  },
+  vibeToolbarTitle: {
+    flex: 1,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  vibeToolbarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  vibeToolBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  vibeToolBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  vibeHistoryPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    maxWidth: 170,
+    gap: 2,
+  },
+  vibeHistoryPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
   directorCard: {
     flexDirection: 'row',
     alignItems: 'center',

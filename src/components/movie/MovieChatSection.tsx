@@ -7,12 +7,22 @@ import {
   ScrollView,
   StyleSheet,
   Platform,
+  Keyboard,
+  DeviceEventEmitter,
 } from 'react-native';
 import { LoadingIndicator } from '../shared/LoadingIndicator';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import FormattedMarkdownText from '../aichat/FormattedMarkdownText';
 import { LANGUAGE_OPTIONS } from '../../userPreferences';
 import { useAppTheme, ACCENT_COLOR } from '../../theme';
+import { GLOBAL_CONFIG } from '../../tmdb';
+import {
+  buildDetailMediaKey,
+  clearDetailChat,
+  DetailChatMessage,
+  getDetailChat,
+  saveDetailChat,
+} from '../../chatStorage';
 
 interface MovieChatSectionProps {
   movie: any;
@@ -42,34 +52,126 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
   isAmbientActive,
 }) => {
   const { colors, isDark } = useAppTheme();
-  const [messages, setMessages] = useState<{ id: string; role: 'user' | 'assistant'; text: string }[]>([]);
+  const [messages, setMessages] = useState<DetailChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const scrollRef = useRef<any>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const isMountedRef = useRef(true);
+
+  const resolvedMediaType =
+    movie?.media_type === 'tv' || (!movie?.release_date && Boolean(movie?.first_air_date))
+      ? 'tv'
+      : 'movie';
+  const mediaKey = movie?.id ? buildDetailMediaKey(resolvedMediaType, movie.id) : '';
+
+  const scheduleScrollToEnd = useCallback((animated = true) => {
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollToEnd({ animated });
+    });
+    scrollTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) {
+        scrollRef.current?.scrollToEnd({ animated });
+      }
+    }, 90);
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
       abortControllerRef.current?.abort();
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     };
   }, []);
+
+  // Load persisted messages for this title & listen for remote cloud sync updates
+  useEffect(() => {
+    if (!movie?.id) {
+      setMessages([]);
+      return;
+    }
+    let cancelled = false;
+    const loadSaved = async () => {
+      const saved = await getDetailChat(resolvedMediaType, movie.id);
+      if (!cancelled && isMountedRef.current) {
+        setMessages(saved?.messages || []);
+      }
+    };
+    void loadSaved();
+    const sub = DeviceEventEmitter.addListener('watcher_ai_chat_synced', () => {
+      void loadSaved();
+    });
+    return () => {
+      cancelled = true;
+      sub.remove();
+    };
+  }, [movie?.id, resolvedMediaType, mediaKey]);
+
+  // Keep chat scrolled to latest message when history loads, user sends, or AI replies
+  useEffect(() => {
+    if (messages.length > 0 || loading) {
+      scheduleScrollToEnd(true);
+    }
+  }, [messages.length, loading, scheduleScrollToEnd]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const evt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const sub = Keyboard.addListener(evt, () => {
+      if (messages.length > 0) scheduleScrollToEnd(true);
+    });
+    return () => sub.remove();
+  }, [messages.length, scheduleScrollToEnd]);
+
+  const persistMessages = useCallback(
+    async (nextMessages: DetailChatMessage[]) => {
+      if (!movie?.id) return;
+      await saveDetailChat({
+        mediaId: Number(movie.id),
+        mediaType: resolvedMediaType,
+        title: movie.title || movie.name || '',
+        posterPath: movie.poster_path || null,
+        messages: nextMessages,
+      });
+    },
+    [movie?.id, movie?.title, movie?.name, movie?.poster_path, resolvedMediaType],
+  );
+
+  const handleClearChat = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setLoading(false);
+    setMessages([]);
+    if (movie?.id) {
+      await clearDetailChat({
+        mediaId: Number(movie.id),
+        mediaType: resolvedMediaType,
+        title: movie.title || movie.name || '',
+        posterPath: movie.poster_path || null,
+      });
+    }
+  }, [movie?.id, movie?.title, movie?.name, movie?.poster_path, resolvedMediaType]);
 
   const sendMessage = useCallback(async (customText?: string) => {
     const text = (customText || input).trim();
     if (!text || loading || !movie) return;
 
     setInput('');
-    const userMsg = { id: Date.now().toString(), role: 'user' as const, text };
+    const now = Date.now();
+    const userMsg: DetailChatMessage = {
+      id: `${now}-u`,
+      role: 'user',
+      text,
+      timestamp: now,
+    };
     const newHistory = [...messages, userMsg];
     setMessages(newHistory);
     setLoading(true);
-
-    requestAnimationFrame(() => {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    });
+    void persistMessages(newHistory);
+    scheduleScrollToEnd(true);
 
     try {
       const origLangInfo = LANGUAGE_OPTIONS.find((l) => l.code === movie.original_language);
@@ -107,6 +209,7 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
               overview: movie.overview,
             },
             history: newHistory.slice(-8),
+            customApiKey: GLOBAL_CONFIG.customApiKey,
           }),
         });
       } finally {
@@ -120,26 +223,34 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
       const data = await response.json();
       if (!isMountedRef.current) return;
       const botText = data?.result?.text || data?.result || "Couldn't retrieve answer, please try again.";
-      setMessages((prev) => [...prev, { id: (Date.now() + 1).toString(), role: 'assistant', text: botText }]);
+      const botTs = Date.now();
+      const updated = [
+        ...newHistory,
+        { id: `${botTs}-a`, role: 'assistant' as const, text: botText, timestamp: botTs },
+      ];
+      setMessages(updated);
+      void persistMessages(updated);
     } catch (err: any) {
       if (!isMountedRef.current) return;
+      if (err?.name === 'AbortError' && !abortControllerRef.current) return;
       const errorMsg =
         err?.name === 'AbortError'
           ? 'Request timed out. Please try again.'
           : 'Error connecting to AI. Please try again.';
-      setMessages((prev) => [
-        ...prev,
-        { id: (Date.now() + 1).toString(), role: 'assistant', text: errorMsg },
-      ]);
+      const errTs = Date.now();
+      const updated = [
+        ...newHistory,
+        { id: `${errTs}-e`, role: 'assistant' as const, text: errorMsg, timestamp: errTs },
+      ];
+      setMessages(updated);
+      void persistMessages(updated);
     } finally {
       if (isMountedRef.current) {
         setLoading(false);
-        requestAnimationFrame(() => {
-          scrollRef.current?.scrollToEnd({ animated: true });
-        });
+        scheduleScrollToEnd(true);
       }
     }
-  }, [input, loading, movie, messages, releaseYear, directors, genres]);
+  }, [input, loading, movie, messages, releaseYear, directors, genres, persistMessages, scheduleScrollToEnd]);
 
   return (
     <View style={styles.container}>
@@ -177,14 +288,27 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
           </View>
         </View>
       ) : (
-        <ScrollView
-          ref={scrollRef}
-          nestedScrollEnabled={true}
-          keyboardShouldPersistTaps="handled"
-          style={styles.scrollArea}
-          contentContainerStyle={styles.scrollContent}
-          onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
-        >
+        <View>
+          <View style={styles.chatHeaderRow}>
+            <Text style={[styles.chatSavedLabel, { color: isAmbientActive ? 'rgba(255, 255, 255, 0.55)' : colors.textSecondary }]}>
+              Saved conversation ({messages.length})
+            </Text>
+            <TouchableOpacity activeOpacity={0.7} onPress={handleClearChat} style={styles.clearBtn}>
+              <Ionicons name="trash-outline" size={12} color={isAmbientActive ? 'rgba(255, 255, 255, 0.7)' : colors.textSecondary} />
+              <Text style={[styles.clearBtnText, { color: isAmbientActive ? 'rgba(255, 255, 255, 0.7)' : colors.textSecondary }]}>
+                Clear
+              </Text>
+            </TouchableOpacity>
+          </View>
+          <ScrollView
+            ref={scrollRef}
+            nestedScrollEnabled={true}
+            keyboardShouldPersistTaps="handled"
+            style={styles.scrollArea}
+            contentContainerStyle={styles.scrollContent}
+            onLayout={() => scheduleScrollToEnd(false)}
+            onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
+          >
           {messages.map((msg) => (
             <View
               key={msg.id}
@@ -230,6 +354,7 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
             </View>
           )}
         </ScrollView>
+        </View>
       )}
 
       {/* Input bar */}
@@ -318,6 +443,29 @@ const styles = StyleSheet.create({
   scrollArea: {
     maxHeight: 280,
     marginBottom: 8,
+  },
+  chatHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+    paddingHorizontal: 2,
+  },
+  chatSavedLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  clearBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    borderRadius: 8,
+  },
+  clearBtnText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
   scrollContent: {
     paddingVertical: 6,

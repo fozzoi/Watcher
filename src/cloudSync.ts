@@ -3,6 +3,20 @@ import axios from 'axios';
 import * as Crypto from 'expo-crypto';
 import { DeviceEventEmitter } from 'react-native';
 import { getSavedItems, addSavedItem, removeSavedItem, clearSavedItems, setCloudOnlyMode, SavedItemsMutation, setOnSavedItemsChangedListener, addSavedItemsChangeListener } from './database';
+import {
+  AiChatSyncPatch,
+  CONVOS_KEY,
+  DETAIL_CHATS_KEY,
+  DETAIL_VIBES_KEY,
+  MAX_DETAIL_CHATS,
+  MAX_DETAIL_CHAT_MESSAGE_CHARS,
+  MAX_DETAIL_CHAT_MESSAGES,
+  MAX_DETAIL_VIBES,
+  MEMORY_KEY,
+  AI_NAME_KEY,
+  compactVibeItems,
+  setOnAiChatChangedListener,
+} from './chatStorage';
 import { GLOBAL_CONFIG, setGlobalConfig } from './tmdb';
 import { invalidateApiAuthCache } from './apiAuth';
 
@@ -55,28 +69,209 @@ function errorSync(tag: string, message: string, meta?: any) {
   }
 }
 
+function sanitizeDetailRecordForSync<T extends Record<string, any>>(
+  rawRecord: any,
+  kind: 'detailChats' | 'detailVibes',
+  maxEntries: number,
+): Record<string, T> | undefined {
+  if (!rawRecord || typeof rawRecord !== 'object' || Array.isArray(rawRecord)) return undefined;
+  const entries: [string, any][] = [];
+  for (const [rawKey, entry] of Object.entries(rawRecord as Record<string, any>)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const mediaId = Number(entry.mediaId ?? entry.id ?? rawKey.split(':')[1]);
+    if (!Number.isFinite(mediaId) || mediaId <= 0) continue;
+    const mediaType = entry.mediaType === 'tv' || rawKey.startsWith('tv:') ? 'tv' : 'movie';
+    const key = `${mediaType}:${mediaId}`;
+    const updatedAt = typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now();
+    const clearedAt = typeof entry.clearedAt === 'number' && entry.clearedAt > 0 ? entry.clearedAt : undefined;
+    if (kind === 'detailChats') {
+      const messages = Array.isArray(entry.messages)
+        ? entry.messages.slice(-MAX_DETAIL_CHAT_MESSAGES).map((m: any, i: number) => ({
+            id: typeof m?.id === 'string' && m.id ? m.id.slice(0, 64) : `m-${updatedAt}-${i}`,
+            role: m?.role === 'assistant' || m?.role === 'model' || m?.role === 'bot' ? 'assistant' : 'user',
+            text: String(m?.text || '').slice(0, MAX_DETAIL_CHAT_MESSAGE_CHARS),
+            timestamp: typeof m?.timestamp === 'number' ? m.timestamp : updatedAt,
+          })).filter((m: any) => m.text.length > 0)
+        : [];
+      if (messages.length === 0 && !clearedAt) continue;
+      entries.push([
+        key,
+        {
+          key,
+          mediaId,
+          mediaType,
+          title: String(entry.title || '').slice(0, 200),
+          posterPath: entry.posterPath ? String(entry.posterPath).slice(0, 200) : null,
+          updatedAt,
+          ...(clearedAt ? { clearedAt } : {}),
+          messages,
+        },
+      ]);
+    } else {
+      const items = compactVibeItems(entry.items);
+      if (items.length === 0 && !clearedAt) continue;
+      entries.push([
+        key,
+        {
+          key,
+          mediaId,
+          mediaType,
+          title: String(entry.title || '').slice(0, 200),
+          posterPath: entry.posterPath ? String(entry.posterPath).slice(0, 200) : null,
+          updatedAt,
+          ...(clearedAt ? { clearedAt } : {}),
+          items,
+        },
+      ]);
+    }
+  }
+  entries.sort(([, a], [, b]) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+  return Object.fromEntries(entries.slice(0, maxEntries)) as Record<string, T>;
+}
+
+function mergeRecordByUpdatedAt(
+  localMap: Record<string, any> | undefined,
+  remoteMap: Record<string, any> | undefined,
+  maxEntries: number,
+) {
+  const merged = new Map<string, any>();
+  for (const [k, v] of Object.entries(localMap || {})) {
+    if (v) merged.set(k, v);
+  }
+  for (const [k, v] of Object.entries(remoteMap || {})) {
+    if (!v) continue;
+    const prev = merged.get(k);
+    if (!prev || Number(v.updatedAt || 0) >= Number(prev.updatedAt || 0)) {
+      merged.set(k, v);
+    }
+  }
+  return Object.fromEntries(
+    Array.from(merged.entries())
+      .sort(([, a], [, b]) => Number(b?.updatedAt || 0) - Number(a?.updatedAt || 0))
+      .slice(0, maxEntries),
+  );
+}
+
+function mergeAiChatPatches(prev: any, next: any) {
+  const prevObj = prev && typeof prev === 'object' ? prev : {};
+  const nextObj = next && typeof next === 'object' ? next : {};
+  const result: Record<string, any> = { ...prevObj };
+
+  if (Array.isArray(nextObj.conversations)) {
+    const byId = new Map<string, any>();
+    for (const c of Array.isArray(prevObj.conversations) ? prevObj.conversations : []) {
+      if (c?.id) byId.set(c.id, c);
+    }
+    for (const c of nextObj.conversations) {
+      if (!c?.id) continue;
+      const existing = byId.get(c.id);
+      if (!existing || Number(c.updatedAt || 0) >= Number(existing.updatedAt || 0)) {
+        byId.set(c.id, c);
+      }
+    }
+    result.conversations = Array.from(byId.values()).sort(
+      (a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0),
+    );
+  }
+  if (typeof nextObj.userMemory === 'string') result.userMemory = nextObj.userMemory;
+  if (typeof nextObj.aiName === 'string') result.aiName = nextObj.aiName;
+  if (nextObj.detailChats && typeof nextObj.detailChats === 'object') {
+    result.detailChats = mergeRecordByUpdatedAt(prevObj.detailChats, nextObj.detailChats, MAX_DETAIL_CHATS);
+  }
+  if (nextObj.detailVibes && typeof nextObj.detailVibes === 'object') {
+    result.detailVibes = mergeRecordByUpdatedAt(prevObj.detailVibes, nextObj.detailVibes, MAX_DETAIL_VIBES);
+  }
+  return result;
+}
+
 function sanitizeAiChatForSync(chatData: any) {
   if (!chatData || typeof chatData !== 'object') return undefined;
-  const conversations = Array.isArray(chatData.conversations)
-    ? chatData.conversations.slice(0, 10).map((c: any) => ({
-        id: String(c.id || '').slice(0, 64),
-        title: String(c.title || '').slice(0, 100),
-        updatedAt: typeof c.updatedAt === 'number' ? c.updatedAt : Date.now(),
-        messages: Array.isArray(c.messages)
-          ? c.messages.slice(-15).map((m: any) => ({
-              id: m.id,
-              role: m.role,
-              text: String(m.text || '').slice(0, 1500),
-              timestamp: m.timestamp || Date.now(),
-            }))
-          : [],
-      }))
-    : [];
-  return {
-    conversations,
-    userMemory: typeof chatData.userMemory === 'string' ? chatData.userMemory.slice(0, 4000) : '',
-    aiName: typeof chatData.aiName === 'string' ? chatData.aiName.slice(0, 50) : 'Cine',
-  };
+  const out: Record<string, any> = {};
+  if (Array.isArray(chatData.conversations)) {
+    out.conversations = chatData.conversations.slice(0, 60).map((c: any) => ({
+      id: String(c.id || '').slice(0, 64),
+      title: String(c.title || '').slice(0, 100),
+      updatedAt: typeof c.updatedAt === 'number' ? c.updatedAt : Date.now(),
+      messages: Array.isArray(c.messages)
+        ? c.messages.slice(-120).map((m: any) => ({
+            id: m.id,
+            role: m.role === 'assistant' || m.role === 'model' ? 'assistant' : 'user',
+            text: String(m.text || '').slice(0, 4000),
+            timestamp: m.timestamp || Date.now(),
+          }))
+        : [],
+    }));
+  }
+  if (typeof chatData.userMemory === 'string') {
+    out.userMemory = chatData.userMemory.slice(0, 8000);
+  }
+  if (typeof chatData.aiName === 'string') {
+    out.aiName = chatData.aiName.slice(0, 50) || 'Cine';
+  }
+  const detailChats = sanitizeDetailRecordForSync(chatData.detailChats, 'detailChats', MAX_DETAIL_CHATS);
+  if (detailChats !== undefined) out.detailChats = detailChats;
+  const detailVibes = sanitizeDetailRecordForSync(chatData.detailVibes, 'detailVibes', MAX_DETAIL_VIBES);
+  if (detailVibes !== undefined) out.detailVibes = detailVibes;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+async function applyIncomingAiChatData(incoming: any, { resetIfNull = false } = {}) {
+  if (incoming === null) {
+    if (resetIfNull) {
+      await AsyncStorage.setItem(CONVOS_KEY, JSON.stringify([]));
+      await AsyncStorage.setItem(MEMORY_KEY, '');
+      await AsyncStorage.setItem(AI_NAME_KEY, 'Cine');
+      await AsyncStorage.setItem(DETAIL_CHATS_KEY, JSON.stringify({}));
+      await AsyncStorage.setItem(DETAIL_VIBES_KEY, JSON.stringify({}));
+      DeviceEventEmitter.emit('watcher_ai_chat_synced', { reset: true });
+    }
+    return;
+  }
+  if (!incoming || typeof incoming !== 'object') return;
+
+  if (Array.isArray(incoming.conversations)) {
+    const localConvos = await readJsonStorage<any[]>(CONVOS_KEY, []);
+    const byId = new Map<string, any>();
+    for (const c of Array.isArray(localConvos) ? localConvos : []) {
+      if (c?.id) byId.set(c.id, c);
+    }
+    for (const c of incoming.conversations) {
+      if (!c?.id) continue;
+      const prev = byId.get(c.id);
+      if (!prev || Number(c.updatedAt || 0) >= Number(prev.updatedAt || 0)) {
+        byId.set(c.id, c);
+      }
+    }
+    const mergedConvos = Array.from(byId.values()).sort(
+      (a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0),
+    );
+    await AsyncStorage.setItem(CONVOS_KEY, JSON.stringify(mergedConvos));
+  }
+  if (typeof incoming.userMemory === 'string') {
+    await AsyncStorage.setItem(MEMORY_KEY, incoming.userMemory);
+  }
+  if (typeof incoming.aiName === 'string' && incoming.aiName.trim()) {
+    await AsyncStorage.setItem(AI_NAME_KEY, incoming.aiName.trim());
+  }
+  if (incoming.detailChats && typeof incoming.detailChats === 'object') {
+    const localChats = await readJsonStorage<Record<string, any>>(DETAIL_CHATS_KEY, {});
+    const mergedChats = mergeRecordByUpdatedAt(
+      localChats,
+      sanitizeDetailRecordForSync(incoming.detailChats, 'detailChats', MAX_DETAIL_CHATS),
+      MAX_DETAIL_CHATS,
+    );
+    await AsyncStorage.setItem(DETAIL_CHATS_KEY, JSON.stringify(mergedChats));
+  }
+  if (incoming.detailVibes && typeof incoming.detailVibes === 'object') {
+    const localVibes = await readJsonStorage<Record<string, any>>(DETAIL_VIBES_KEY, {});
+    const mergedVibes = mergeRecordByUpdatedAt(
+      localVibes,
+      sanitizeDetailRecordForSync(incoming.detailVibes, 'detailVibes', MAX_DETAIL_VIBES),
+      MAX_DETAIL_VIBES,
+    );
+    await AsyncStorage.setItem(DETAIL_VIBES_KEY, JSON.stringify(mergedVibes));
+  }
+  DeviceEventEmitter.emit('watcher_ai_chat_synced', incoming);
 }
 
 let applyingRemoteChanges = false;
@@ -328,9 +523,11 @@ async function prepareLocalLibraryForAccount(userId: string) {
         'savedCollections',
         '@watch_progress',
         'watch_progress_v1',
-        'watcher.chat.conversations.v1',
-        'watcher.chat.userMemory.v1',
-        'watcher.chat.aiName.v1',
+        CONVOS_KEY,
+        MEMORY_KEY,
+        AI_NAME_KEY,
+        DETAIL_CHATS_KEY,
+        DETAIL_VIBES_KEY,
       ]) {
         await AsyncStorage.removeItem(key);
       }
@@ -398,7 +595,7 @@ async function enqueueCloudOperation(operation: any): Promise<void> {
 
       // Coalesce pending non-in-flight watchProgress/preferences set operations so
       // playback ticks never flood the outbox or hit server rate limits.
-      if (nextOp.action === 'set' && (nextOp.type === 'watchProgress' || nextOp.type === 'preferences')) {
+      if (nextOp.action === 'set' && (nextOp.type === 'watchProgress' || nextOp.type === 'preferences' || nextOp.type === 'aiChatData')) {
         const idx = outbox.findIndex(
           (op: any) =>
             op &&
@@ -410,7 +607,9 @@ async function enqueueCloudOperation(operation: any): Promise<void> {
           const prev = outbox[idx];
           const mergedValue = nextOp.type === 'watchProgress'
             ? mergeWatchProgressMaps(prev.value || {}, nextOp.value || {})
-            : { ...(prev.value || {}), ...(nextOp.value || {}) };
+            : nextOp.type === 'aiChatData'
+              ? mergeAiChatPatches(prev.value || {}, nextOp.value || {})
+              : { ...(prev.value || {}), ...(nextOp.value || {}) };
           outbox[idx] = {
             ...nextOp,
             value: mergedValue,
@@ -646,13 +845,15 @@ export async function queueCloudLibrarySnapshotMerge(): Promise<FlushResult> {
   const user = await cloudSync.getAuthUser();
   if (!user) return { flushed: true, remaining: 0 };
 
-  const [watchProgress, savedCollections, nsfwFilter, conversations, userMemory, aiName] = await Promise.all([
+  const [watchProgress, savedCollections, nsfwFilter, conversations, userMemory, aiName, detailChats, detailVibes] = await Promise.all([
     readJsonStorage<Record<string, any>>('@watch_progress', await readJsonStorage('watch_progress_v1', {})),
     readJsonStorage<any[]>('savedCollections', []),
     readJsonStorage<boolean>('settings_nsfw', GLOBAL_CONFIG.nsfwFilterEnabled),
-    readJsonStorage<any[]>('watcher.chat.conversations.v1', []),
-    AsyncStorage.getItem('watcher.chat.userMemory.v1'),
-    AsyncStorage.getItem('watcher.chat.aiName.v1'),
+    readJsonStorage<any[]>(CONVOS_KEY, []),
+    AsyncStorage.getItem(MEMORY_KEY),
+    AsyncStorage.getItem(AI_NAME_KEY),
+    readJsonStorage<Record<string, any>>(DETAIL_CHATS_KEY, {}),
+    readJsonStorage<Record<string, any>>(DETAIL_VIBES_KEY, {}),
   ]);
   const payload = {
     watchlist: getSavedItems('watchlist'),
@@ -665,6 +866,8 @@ export async function queueCloudLibrarySnapshotMerge(): Promise<FlushResult> {
       conversations: Array.isArray(conversations) ? conversations : [],
       userMemory: userMemory || '',
       aiName: aiName || 'Cine',
+      detailChats,
+      detailVibes,
     }),
     baseRevision: Number((await AsyncStorage.getItem('cloud_sync_revision')) || 0),
   };
@@ -674,12 +877,19 @@ export async function queueCloudLibrarySnapshotMerge(): Promise<FlushResult> {
   return flushCloudOutbox({ ignoreBackoff: true });
 }
 
-// Permanently wire database mutations to cloud sync queue
+// Permanently wire database and AI chat mutations to cloud sync queue
 setOnSavedItemsChangedListener(queueCloudMutation);
+setOnAiChatChangedListener((patch: AiChatSyncPatch) => {
+  queueCloudValue('aiChatData', patch);
+});
 
-export const queueCloudValue = (type: 'preferences' | 'watchProgress', value: any) => {
+export const queueCloudValue = (type: 'preferences' | 'watchProgress' | 'aiChatData', value: any) => {
   if (applyingRemoteChanges) return;
-  void enqueueCloudOperation({ type, action: 'set', value });
+  void enqueueCloudOperation({
+    type,
+    action: 'set',
+    value: type === 'aiChatData' ? sanitizeAiChatForSync(value) : value,
+  });
 };
 
 export const queueCloudProgressRemoval = (mediaId: number) => {
@@ -709,10 +919,7 @@ async function applyCloudLibrary(library: any, revision: number) {
     DeviceEventEmitter.emit('watcher_watch_progress_changed', {});
   }
   await AsyncStorage.setItem('savedCollections', JSON.stringify(Array.isArray(library?.savedCollections) ? library.savedCollections : []));
-  const chat = library?.aiChatData;
-  await AsyncStorage.setItem('watcher.chat.conversations.v1', JSON.stringify(Array.isArray(chat?.conversations) ? chat.conversations : []));
-  await AsyncStorage.setItem('watcher.chat.userMemory.v1', typeof chat?.userMemory === 'string' ? chat.userMemory : '');
-  await AsyncStorage.setItem('watcher.chat.aiName.v1', typeof chat?.aiName === 'string' ? chat.aiName : 'Cine');
+  await applyIncomingAiChatData(library?.aiChatData, { resetIfNull: true });
   await AsyncStorage.setItem('cloud_sync_revision', String(revision));
   await writeSnapshotCache(library);
 }
@@ -822,7 +1029,8 @@ export async function pollCloudChangesWithResult(options?: { ignoreBackoff?: boo
           (
             (['watchlist', 'history', 'favoriteArtists', 'savedCollections'].includes(change.type) && ['add', 'remove', 'clear'].includes(change.action)) ||
             (change.type === 'watchProgress' && ['set', 'remove'].includes(change.action)) ||
-            (change.type === 'preferences' && change.action === 'set')
+            (change.type === 'preferences' && change.action === 'set') ||
+            (change.type === 'aiChatData' && ['set', 'clear'].includes(change.action))
           )
         );
       if (response.data?.status === 'delta' && completeDelta) {
@@ -889,6 +1097,10 @@ export async function pollCloudChangesWithResult(options?: { ignoreBackoff?: boo
             DeviceEventEmitter.emit('watcher_watch_progress_changed', nextProg);
           }
           if (change.action === 'set' && change.type === 'preferences') await applyNsfwPreference(change.value?.nsfwFilterEnabled);
+          if (change.type === 'aiChatData') {
+            if (change.action === 'clear') await applyIncomingAiChatData(null, { resetIfNull: true });
+            else if (change.action === 'set' && change.value) await applyIncomingAiChatData(change.value);
+          }
         }
         await AsyncStorage.setItem('cloud_sync_revision', String(nextRevision));
         await persistCurrentSnapshotCache(user.userId);
@@ -1147,9 +1359,13 @@ export const cloudSync = {
       const localProgress = localProgressRaw ? JSON.parse(localProgressRaw) : {};
       const savedNsfwRaw = await AsyncStorage.getItem('settings_nsfw');
 
-      const convStr = await AsyncStorage.getItem('watcher.chat.conversations.v1');
-      const memStr = await AsyncStorage.getItem('watcher.chat.userMemory.v1');
-      const aiNameStr = await AsyncStorage.getItem('watcher.chat.aiName.v1');
+      const convStr = await AsyncStorage.getItem(CONVOS_KEY);
+      const memStr = await AsyncStorage.getItem(MEMORY_KEY);
+      const aiNameStr = await AsyncStorage.getItem(AI_NAME_KEY);
+      const [detailChats, detailVibes] = await Promise.all([
+        readJsonStorage<Record<string, any>>(DETAIL_CHATS_KEY, {}),
+        readJsonStorage<Record<string, any>>(DETAIL_VIBES_KEY, {}),
+      ]);
 
       const payload: Record<string, any> = {
         watchlist: localWatchlist,
@@ -1160,6 +1376,8 @@ export const cloudSync = {
           conversations: convStr ? JSON.parse(convStr) : [],
           userMemory: memStr || '',
           aiName: aiNameStr || 'Cine',
+          detailChats,
+          detailVibes,
         }),
         mode: 'merge',
         baseRevision: Number((await AsyncStorage.getItem('cloud_sync_revision')) || 0),

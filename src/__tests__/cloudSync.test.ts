@@ -560,4 +560,78 @@ describe('Android cloudSync, database, and progress synchronization', () => {
     expect(flushRes.flushed).toBe(true);
     expect(mockAsyncStorage.get('cloud_sync_revision')).toBe('12');
   });
+
+  test('persists detailChats and detailVibes locally, queues coalesced aiChatData mutations, and applies deltas', async () => {
+    mockAsyncStorage.set('cloud_auth_token', 'tok-1');
+    mockAsyncStorage.set('cloud_auth_user', JSON.stringify({ userId: 'u-1', email: 'a@b.c', name: 'A', picture: '' }));
+    mockAsyncStorage.set('cloud_sync_revision', '4');
+    mockAsyncStorage.set('cloud_sync_revision_repaired_v1:u-1', 'true');
+
+    const cloudSyncMod = require('../cloudSync') as typeof import('../cloudSync');
+    const chatStorageMod = require('../chatStorage') as typeof import('../chatStorage');
+
+    mockAxiosPost.mockResolvedValue({ status: 200, data: { status: 'mutated', revision: 5 } });
+
+    await chatStorageMod.saveDetailChat({
+      mediaId: 27205,
+      mediaType: 'movie',
+      title: 'Inception',
+      posterPath: '/inc.jpg',
+      messages: [
+        { id: 'm1', role: 'user', text: 'Who directed this?', timestamp: 1000 },
+        { id: 'm2', role: 'assistant', text: 'Christopher Nolan.', timestamp: 1001 },
+      ],
+    });
+    await chatStorageMod.saveDetailVibe({
+      mediaId: 27205,
+      mediaType: 'movie',
+      title: 'Inception',
+      posterPath: '/inc.jpg',
+      items: [{ id: 157336, media_type: 'movie', title: 'Interstellar', vote_average: 8.4 }],
+    });
+    await cloudSyncMod.waitForPendingOutboxWrites();
+    await new Promise(res => setTimeout(res, 15));
+
+    const loadedChat = await chatStorageMod.getDetailChat('movie', 27205);
+    expect(loadedChat?.messages).toHaveLength(2);
+    const loadedVibes = await chatStorageMod.listDetailVibes();
+    expect(loadedVibes).toHaveLength(1);
+    expect(loadedVibes[0].items[0].title).toBe('Interstellar');
+
+    expect(mockAxiosPost).toHaveBeenCalled();
+    expect(mockAxiosPost.mock.calls.some((call: any[]) => call[1]?.mutation?.type === 'aiChatData')).toBe(true);
+
+    // Pull a delta from another device adding vibes for Fight Club
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        status: 'delta',
+        revision: 6,
+        changes: [
+          {
+            revision: 6,
+            action: 'set',
+            type: 'aiChatData',
+            value: {
+              detailVibes: {
+                'movie:550': {
+                  key: 'movie:550',
+                  mediaId: 550,
+                  mediaType: 'movie',
+                  title: 'Fight Club',
+                  updatedAt: Date.now() + 5000,
+                  items: [{ id: 807, media_type: 'movie', title: 'Se7en', vote_average: 8.4 }],
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+    mockAsyncStorage.set('cloud_sync_revision', '5');
+    await cloudSyncMod.pollCloudChanges();
+
+    const fightClubVibes = await chatStorageMod.getDetailVibe('movie', 550);
+    expect(fightClubVibes?.items[0].title).toBe('Se7en');
+    expect(mockDeviceEvents.some(e => e.event === 'watcher_ai_chat_synced')).toBe(true);
+  });
 });
