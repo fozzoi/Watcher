@@ -37,34 +37,35 @@ function contrastRatioWithWhite(hex: string): number {
 }
 
 describe('buildCandyMilkyPalette', () => {
-  test('produces bright candy milky dominant & pastelLight hues while keeping pastelDark readable under white text', () => {
+  test('adds subtle chromatic richness over original dark pastel theme while keeping strong contrast under white text', () => {
     const hues = [8, 45, 150, 195, 220, 275, 335];
     for (const h of hues) {
-      const palette = buildCandyMilkyPalette(h, 0.55, 0.45);
+      const palette = buildCandyMilkyPalette(h, 0.45, 0.45);
       const [, domSat, domLight] = rgbToHsl(...hexToRgbTuple(palette.dominant));
       const [, bgSat, bgLight] = rgbToHsl(...hexToRgbTuple(palette.pastelDark));
       const [, lightSat, lightL] = rgbToHsl(...hexToRgbTuple(palette.pastelLight));
 
-      expect(domSat).toBeGreaterThanOrEqual(0.65);
-      expect(domLight).toBeGreaterThanOrEqual(0.68);
-      expect(bgSat).toBeGreaterThanOrEqual(0.45);
-      expect(bgLight).toBeGreaterThanOrEqual(0.20);
-      expect(lightSat).toBeGreaterThanOrEqual(0.32);
-      expect(lightL).toBeGreaterThanOrEqual(0.88);
-      expect(contrastRatioWithWhite(palette.pastelDark)).toBeGreaterThanOrEqual(7.0);
+      expect(domSat).toBeGreaterThanOrEqual(0.60);
+      expect(domLight).toBeCloseTo(0.54, 1);
+      expect(bgSat).toBeGreaterThanOrEqual(0.34);
+      expect(bgSat).toBeLessThanOrEqual(0.52);
+      expect(bgLight).toBeCloseTo(0.148, 1);
+      expect(lightSat).toBeGreaterThanOrEqual(0.16);
+      expect(lightL).toBeCloseTo(0.93, 1);
+      expect(contrastRatioWithWhite(palette.pastelDark)).toBeGreaterThanOrEqual(10.0);
       expect(palette.gradient[0]).toBe('transparent');
       expect(palette.gradient[2]).toBe(palette.pastelDark);
     }
   });
 
-  test('lifts monochrome posters into a soft milky lavender-blue candy wash instead of charcoal grey', () => {
+  test('gives monochrome posters a restrained cool slate tint', () => {
     const neutral = buildCandyMilkyPalette(0, 0.02, 0.30);
-    const [, bgSat] = rgbToHsl(...hexToRgbTuple(neutral.pastelDark));
-    const [, domSat, domLight] = rgbToHsl(...hexToRgbTuple(neutral.dominant));
+    const [, bgSat, bgLight] = rgbToHsl(...hexToRgbTuple(neutral.pastelDark));
+    const [, domSat] = rgbToHsl(...hexToRgbTuple(neutral.dominant));
 
-    expect(bgSat).toBeGreaterThanOrEqual(0.30);
-    expect(domSat).toBeGreaterThanOrEqual(0.40);
-    expect(domLight).toBeGreaterThanOrEqual(0.68);
+    expect(bgSat).toBeGreaterThanOrEqual(0.15);
+    expect(bgLight).toBeLessThanOrEqual(0.16);
+    expect(domSat).toBeLessThanOrEqual(0.30);
   });
 
   test('getReadableOnHex switches cleanly between dark ink on bright pastel milk and white on deeper shades', () => {

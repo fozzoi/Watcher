@@ -29,29 +29,29 @@ export interface HarmonicMeshShades {
 }
 
 /**
- * Derives candy milky bright harmonic tonal shades from the film's extracted palette.
- * Preserves the authentic hue while lifting saturation and luminous cream highlights.
+ * Derives harmonic tonal shades from the film's authentic palette.
+ * Keeps the sleek depth while adding a subtle chromatic boost.
  */
 export function deriveHarmonicShades(baseHex: string, isDark: boolean): HarmonicMeshShades {
   const [h, s, l] = hexToHsl(baseHex);
 
   if (s < 0.08) {
     return {
-      dominant: isDark ? '#7E8CE0' : '#B7C2F5',
-      luminous: isDark ? '#A5B2F7' : '#D5DDFC',
-      radiant: isDark ? '#6675CF' : '#96A6EE',
-      deep: isDark ? '#343D70' : '#EAEFFF',
+      dominant: isDark ? '#334155' : '#64748B',
+      luminous: isDark ? '#475569' : '#94A3B8',
+      radiant: isDark ? '#1E293B' : '#475569',
+      deep: isDark ? '#0B0F19' : '#E2E8F0',
     };
   }
 
-  const sat = Math.max(0.64, Math.min(0.92, s * 1.25 + 0.18));
-  const baseLight = isDark ? Math.max(0.58, Math.min(0.74, l + 0.14)) : Math.max(0.70, Math.min(0.84, l + 0.16));
+  const sat = Math.max(0.42, Math.min(0.86, s * 1.18 + 0.04));
+  const baseLight = isDark ? Math.max(0.36, Math.min(0.54, l)) : Math.max(0.52, Math.min(0.70, l));
 
   return {
     dominant: hslToHex(h, sat, baseLight),
-    luminous: hslToHex(h, Math.min(0.92, sat * 0.96), Math.min(0.88, baseLight + 0.14)),
-    deep: hslToHex(h, Math.max(0.46, sat * 0.85), isDark ? 0.34 : 0.90),
-    radiant: hslToHex(h, Math.min(0.94, sat * 1.05), Math.max(0.52, baseLight - 0.05)),
+    luminous: hslToHex(h, Math.min(0.90, sat * 1.04), Math.min(0.67, baseLight + 0.12)),
+    deep: hslToHex(h, Math.max(0.32, sat * 0.85), isDark ? 0.18 : 0.84),
+    radiant: hslToHex(h, Math.min(0.92, sat * 1.15), Math.max(0.35, baseLight - 0.04)),
   };
 }
 
@@ -156,8 +156,8 @@ export const ExploreAmbientMeshBackdrop = memo(function ExploreAmbientMeshBackdr
         height={0.75}
         speed={0.65}
         scale={1.0}
-        glow={0.78}
-        brightness={isDark ? 1.12 : 1.08}
+        glow={0.64}
+        brightness={0.98}
         layers={1}
         direction="top"
         lightMode={!isDark}

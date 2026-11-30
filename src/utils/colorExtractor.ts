@@ -18,8 +18,8 @@ export interface ExtractedPalette {
  * the screen only shifts a few points of luminance instead of flashing the
  * default theme first and then jumping to the ambient tint.
  */
-export const AMBIENT_PENDING_BG = '#262434';
-export const AMBIENT_PENDING_BG_LIGHT = '#FAF7FD';
+export const AMBIENT_PENDING_BG = '#1B1A1F';
+export const AMBIENT_PENDING_BG_LIGHT = '#F4F5F8';
 
 // In-memory cache to make re-renders and repeat visits instantaneous
 const MAX_PALETTE_CACHE_ENTRIES = 200;
@@ -119,48 +119,33 @@ export function getReadableOnHex(hex: string): '#111111' | '#ffffff' {
   return 0.299 * r + 0.587 * g + 0.114 * b > 160 ? '#111111' : '#ffffff';
 }
 
-function findCandyLightnessForLuminance(h: number, s: number, targetLum = 0.074): number {
-  let lo = 0.20;
-  let hi = 0.44;
-  for (let i = 0; i < 10; i++) {
-    const mid = (lo + hi) / 2;
-    const [r, g, b] = hslToRgb(h, s, mid);
-    if (getRelativeLuminance(r, g, b) < targetLum) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  return (lo + hi) / 2;
-}
-
 export function buildCandyMilkyPalette(h: number, s: number, l = 0.5): ExtractedPalette {
   const isNeutral = s < 0.08;
-  const effectiveHue = isNeutral ? 225 : h;
-  const candyBgSat = isNeutral ? 0.34 : Math.max(0.50, Math.min(0.76, s * 1.25 + 0.16));
-  const candyAccentSat = isNeutral ? 0.44 : Math.max(0.68, Math.min(0.92, s * 1.25 + 0.18));
-  const candyLightSat = isNeutral ? 0.28 : Math.max(0.36, Math.min(0.58, s * 0.95 + 0.18));
+  const effectiveHue = isNeutral ? 220 : h;
+  const bgSat = isNeutral ? 0.18 : Math.max(0.34, Math.min(0.50, s * 1.08 + 0.07));
+  const accentSat = isNeutral ? 0.25 : Math.max(0.64, Math.min(0.78, s * 1.08 + 0.06));
+  const lightSat = isNeutral ? 0.12 : Math.max(0.16, Math.min(0.28, s * 0.72));
 
-  const bgLight = findCandyLightnessForLuminance(effectiveHue, candyBgSat, 0.074);
-  const pastelDark = hslToHex(effectiveHue, candyBgSat, bgLight);
-  const pastelLight = hslToHex(effectiveHue, candyLightSat, 0.91);
-  const dominant = hslToHex(effectiveHue, candyAccentSat, 0.72);
-  const [midR, midG, midB] = hslToRgb(effectiveHue, candyBgSat, 0.74);
-  const [lightMidR, lightMidG, lightMidB] = hslToRgb(effectiveHue, candyLightSat, 0.84);
+  const bgLight = isNeutral ? 0.135 : 0.148;
+  const pastelDark = hslToHex(effectiveHue, bgSat, bgLight);
+  const pastelLight = hslToHex(effectiveHue, lightSat, 0.93);
+  const dominant = hslToHex(effectiveHue, accentSat, 0.54);
+  const [midR, midG, midB] = hslToRgb(effectiveHue, bgSat, 0.36);
+  const [lightMidR, lightMidG, lightMidB] = hslToRgb(effectiveHue, lightSat, 0.80);
 
   return {
     dominant,
-    rawDominant: hslToHex(effectiveHue, Math.max(candyAccentSat, s), Math.max(0.56, Math.min(0.74, l + 0.14))),
+    rawDominant: hslToHex(effectiveHue, Math.max(accentSat, s), Math.max(0.40, Math.min(0.60, l + 0.04))),
     pastelDark,
     pastelLight,
     gradient: [
       'transparent',
-      `rgba(${midR}, ${midG}, ${midB}, 0.34)`,
+      `rgba(${midR}, ${midG}, ${midB}, 0.30)`,
       pastelDark,
     ],
     lightGradient: [
       'transparent',
-      `rgba(${lightMidR}, ${lightMidG}, ${lightMidB}, 0.28)`,
+      `rgba(${lightMidR}, ${lightMidG}, ${lightMidB}, 0.20)`,
       pastelLight,
     ],
   };
@@ -317,8 +302,8 @@ async function decodeAndExtract(imageUrl: string): Promise<ExtractedPalette | nu
       // Filter near-grayscale pixels (s < 0.10) for hue extraction
       if (s < 0.10) continue;
 
-      // Weight combines visual mass with chromatic & bright midtone boost so candy hues win
-      const weight = 1.0 + Math.pow(s, 1.15) * 2.4 * (1.0 - Math.abs(l - 0.54) * 0.85);
+      // Weight combines visual mass with a moderate chromatic boost
+      const weight = 1.0 + (s * 1.65) * (1.0 - Math.abs(l - 0.45));
       const binIdx = Math.floor(h / 10) % 36;
       bins[binIdx] += weight;
       binRgb[binIdx].r += r;
