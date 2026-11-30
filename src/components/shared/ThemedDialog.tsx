@@ -1,9 +1,9 @@
 import React from 'react';
 import { 
-  View, Text, Modal, TouchableOpacity, StyleSheet, Dimensions, Platform 
+  View, Text, Modal, Pressable, TouchableOpacity, StyleSheet, Dimensions 
 } from 'react-native';
-import { Ionicons, Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useAppTheme, shadows } from '../../theme';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useAppTheme, shadows, getActiveGlowShadow } from '../../theme';
 
 export interface DialogButton {
   text: string;
@@ -68,32 +68,20 @@ export const ThemedDialog: React.FC<ThemedDialogProps> = ({
     }
   };
 
-  const getIconBorder = () => {
-    switch (type) {
-      case 'success':
-        return `${colors.success}4D`;
-      case 'warning':
-        return `${colors.warning}4D`;
-      case 'danger':
-        return `${colors.error}4D`;
-      case 'info':
-      default:
-        return `${colors.primary}4D`;
-    }
-  };
-
   const isVerticalStack = buttons.length > 2;
 
   return (
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="fade"
       onRequestClose={onClose}
     >
       <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
-        <View style={[styles.card, { backgroundColor: colors.surfaceContainer, borderColor: colors.border }]}>
-          <View style={[styles.iconContainer, { backgroundColor: getIconBg(), borderColor: getIconBorder() }]}>
+        {onClose ? <Pressable style={StyleSheet.absoluteFill} onPress={onClose} /> : null}
+        <View style={[styles.card, { backgroundColor: colors.surfaceContainer }]}>
+          <View style={[styles.iconContainer, { backgroundColor: getIconBg() }]}>
             {getIcon()}
           </View>
 
@@ -119,9 +107,9 @@ export const ThemedDialog: React.FC<ThemedDialogProps> = ({
                     { backgroundColor: colors.surfaceContainerHigh },
                     !isVerticalStack && styles.buttonInRow,
                     isVerticalStack && styles.buttonInStack,
-                    isCancel && [styles.buttonCancel, { backgroundColor: colors.surfaceContainerLow, borderColor: colors.border }],
-                    isDestructive && [styles.buttonDestructive, { backgroundColor: `${colors.error}26`, borderColor: `${colors.error}66` }],
-                    isPrimary && !isDestructive && [styles.buttonPrimary, { backgroundColor: colors.primary }],
+                    isCancel && [styles.buttonCancel, { backgroundColor: colors.surfaceContainerLow }],
+                    isDestructive && [styles.buttonDestructive, { backgroundColor: `${colors.error}26` }],
+                    isPrimary && !isDestructive && [styles.buttonPrimary, { backgroundColor: colors.primary }, getActiveGlowShadow(colors.primary)],
                   ]}
                 >
                   <Text
@@ -155,18 +143,16 @@ const styles = StyleSheet.create({
   card: {
     width: '100%',
     maxWidth: Math.min(width - 40, 360),
-    borderRadius: 28, // Rounder for modern minimal look
+    borderRadius: 28,
     paddingVertical: 26,
     paddingHorizontal: 22,
     alignItems: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
     ...shadows.xl,
   },
   iconContainer: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    borderWidth: 1,
+    width: 62,
+    height: 62,
+    borderRadius: 31,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 16,
@@ -204,6 +190,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    ...shadows.sm,
   },
   buttonInRow: {
     flex: 1,
@@ -211,13 +198,9 @@ const styles = StyleSheet.create({
   buttonInStack: {
     width: '100%',
   },
-  buttonCancel: {
-    borderWidth: StyleSheet.hairlineWidth,
-  },
+  buttonCancel: {},
   buttonPrimary: {},
-  buttonDestructive: {
-    borderWidth: 1,
-  },
+  buttonDestructive: {},
   buttonText: {
     fontSize: 15,
     fontFamily: 'GoogleSansFlex-Bold',

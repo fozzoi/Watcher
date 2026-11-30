@@ -57,7 +57,7 @@ export const toggleWatchlistGlobal = (item: any) => {
   const numId = Number(rawId);
   if (isNaN(numId) || numId <= 0) return;
 
-  const isPerson = !!(item.profile_path || item.known_for_department);
+  const isPerson = !!(item.media_type === 'person' || item.profile_path || item.known_for_department);
   const type = isPerson ? 'artist' : 'watchlist';
   try {
     const exists = hasSavedItem(numId, type);

@@ -18,8 +18,8 @@ export interface ExtractedPalette {
  * the screen only shifts a few points of luminance instead of flashing the
  * default theme first and then jumping to the ambient tint.
  */
-export const AMBIENT_PENDING_BG = '#1B1A1F';
-export const AMBIENT_PENDING_BG_LIGHT = '#F4F5F8';
+export const AMBIENT_PENDING_BG = '#262434';
+export const AMBIENT_PENDING_BG_LIGHT = '#FAF7FD';
 
 // In-memory cache to make re-renders and repeat visits instantaneous
 const MAX_PALETTE_CACHE_ENTRIES = 200;
@@ -59,44 +59,111 @@ export function rgbToHsl(r: number, g: number, b: number): [number, number, numb
   return [h * 360, s, l];
 }
 
-export function hslToHex(h: number, s: number, l: number): string {
-  s = Math.max(0, Math.min(1, s));
-  l = Math.max(0, Math.min(1, l));
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = l - c / 2;
+export function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  const hue = ((h % 360) + 360) % 360;
+  const sat = Math.max(0, Math.min(1, s));
+  const light = Math.max(0, Math.min(1, l));
+  const c = (1 - Math.abs(2 * light - 1)) * sat;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = light - c / 2;
   let r = 0;
   let g = 0;
   let b = 0;
 
-  if (h >= 0 && h < 60) {
+  if (hue < 60) {
     r = c;
     g = x;
-    b = 0;
-  } else if (h >= 60 && h < 120) {
+  } else if (hue < 120) {
     r = x;
     g = c;
-    b = 0;
-  } else if (h >= 120 && h < 180) {
-    r = 0;
+  } else if (hue < 180) {
     g = c;
     b = x;
-  } else if (h >= 180 && h < 240) {
-    r = 0;
+  } else if (hue < 240) {
     g = x;
     b = c;
-  } else if (h >= 240 && h < 300) {
+  } else if (hue < 300) {
     r = x;
-    g = 0;
     b = c;
   } else {
     r = c;
-    g = 0;
     b = x;
   }
 
-  const toHex = (val: number) => Math.round((val + m) * 255).toString(16).padStart(2, '0');
+  return [
+    Math.round((r + m) * 255),
+    Math.round((g + m) * 255),
+    Math.round((b + m) * 255),
+  ];
+}
+
+export function hslToHex(h: number, s: number, l: number): string {
+  const [r, g, b] = hslToRgb(h, s, l);
+  const toHex = (val: number) => val.toString(16).padStart(2, '0');
   return '#' + toHex(r) + toHex(g) + toHex(b);
+}
+
+function linearizeChannel(c: number): number {
+  const s = c / 255;
+  return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
+export function getRelativeLuminance(r: number, g: number, b: number): number {
+  return 0.2126 * linearizeChannel(r) + 0.7152 * linearizeChannel(g) + 0.0722 * linearizeChannel(b);
+}
+
+export function getReadableOnHex(hex: string): '#111111' | '#ffffff' {
+  const clean = (hex || '').replace('#', '');
+  if (clean.length < 6) return '#ffffff';
+  const [r, g, b] = [0, 2, 4].map((idx) => parseInt(clean.slice(idx, idx + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b > 160 ? '#111111' : '#ffffff';
+}
+
+function findCandyLightnessForLuminance(h: number, s: number, targetLum = 0.074): number {
+  let lo = 0.20;
+  let hi = 0.44;
+  for (let i = 0; i < 10; i++) {
+    const mid = (lo + hi) / 2;
+    const [r, g, b] = hslToRgb(h, s, mid);
+    if (getRelativeLuminance(r, g, b) < targetLum) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return (lo + hi) / 2;
+}
+
+export function buildCandyMilkyPalette(h: number, s: number, l = 0.5): ExtractedPalette {
+  const isNeutral = s < 0.08;
+  const effectiveHue = isNeutral ? 225 : h;
+  const candyBgSat = isNeutral ? 0.34 : Math.max(0.50, Math.min(0.76, s * 1.25 + 0.16));
+  const candyAccentSat = isNeutral ? 0.44 : Math.max(0.68, Math.min(0.92, s * 1.25 + 0.18));
+  const candyLightSat = isNeutral ? 0.28 : Math.max(0.36, Math.min(0.58, s * 0.95 + 0.18));
+
+  const bgLight = findCandyLightnessForLuminance(effectiveHue, candyBgSat, 0.074);
+  const pastelDark = hslToHex(effectiveHue, candyBgSat, bgLight);
+  const pastelLight = hslToHex(effectiveHue, candyLightSat, 0.91);
+  const dominant = hslToHex(effectiveHue, candyAccentSat, 0.72);
+  const [midR, midG, midB] = hslToRgb(effectiveHue, candyBgSat, 0.74);
+  const [lightMidR, lightMidG, lightMidB] = hslToRgb(effectiveHue, candyLightSat, 0.84);
+
+  return {
+    dominant,
+    rawDominant: hslToHex(effectiveHue, Math.max(candyAccentSat, s), Math.max(0.56, Math.min(0.74, l + 0.14))),
+    pastelDark,
+    pastelLight,
+    gradient: [
+      'transparent',
+      `rgba(${midR}, ${midG}, ${midB}, 0.34)`,
+      pastelDark,
+    ],
+    lightGradient: [
+      'transparent',
+      `rgba(${lightMidR}, ${lightMidG}, ${lightMidB}, 0.28)`,
+      pastelLight,
+    ],
+  };
 }
 
 export function hexToHsl(hex: string): [number, number, number] {
@@ -250,9 +317,8 @@ async function decodeAndExtract(imageUrl: string): Promise<ExtractedPalette | nu
       // Filter near-grayscale pixels (s < 0.10) for hue extraction
       if (s < 0.10) continue;
 
-      // Weight combines visual mass (population) with a modest chromatic boost
-      // This prevents a tiny 10-pixel logo from overriding a 5000-pixel background!
-      const weight = 1.0 + (s * 1.4) * (1.0 - Math.abs(l - 0.45));
+      // Weight combines visual mass with chromatic & bright midtone boost so candy hues win
+      const weight = 1.0 + Math.pow(s, 1.15) * 2.4 * (1.0 - Math.abs(l - 0.54) * 0.85);
       const binIdx = Math.floor(h / 10) % 36;
       bins[binIdx] += weight;
       binRgb[binIdx].r += r;
@@ -290,52 +356,13 @@ async function decodeAndExtract(imageUrl: string): Promise<ExtractedPalette | nu
       avgB = Math.round(totalB / totalSamples);
       [h, s, l] = rgbToHsl(avgR, avgG, avgB);
     } else {
-      // Default sleek slate
-      avgR = 24;
-      avgG = 28;
-      avgB = 34;
-      h = 220;
-      s = 0.15;
-      l = 0.12;
+      // Default soft lavender-slate wash
+      h = 225;
+      s = 0.05;
+      l = 0.50;
     }
 
-    // Refined Pastel Dark Color:
-    // Rich, tinted dark background: lightness ~12.5%, saturation ~32%
-    // Clearly tinted to the movie's palette without being muddy or pitch black
-    const finalSat = Math.max(0.28, Math.min(0.40, s));
-    const pastelDark = hslToHex(h, finalSat, 0.125);
-
-    // Refined Pastel Light Color:
-    // Gentle, soft tinted light background: lightness ~94%, subtle saturation ~15%
-    // Clearly tinted to the movie's palette in light mode without glare
-    const finalLightSat = Math.max(0.10, Math.min(0.22, s * 0.65));
-    const pastelLight = hslToHex(h, finalLightSat, 0.94);
-
-    // Multi-stop hero transition gradient (Dark):
-    // Top: transparent so the hero image shows through crisp and clean
-    // Middle: soft 35% ambient tint
-    // Bottom: 100% opaque pastelDark matching detailsBg perfectly
-    const gradient: [string, string, string] = [
-      'transparent',
-      `rgba(${avgR}, ${avgG}, ${avgB}, 0.35)`,
-      pastelDark,
-    ];
-
-    // Multi-stop hero transition gradient (Light):
-    const lightGradient: [string, string, string] = [
-      'transparent',
-      `rgba(${avgR}, ${avgG}, ${avgB}, 0.15)`,
-      pastelLight,
-    ];
-
-    const palette: ExtractedPalette = {
-      dominant: hslToHex(h, Math.max(0.60, s), 0.50),
-      rawDominant: hslToHex(h, s, l),
-      pastelDark,
-      pastelLight,
-      gradient,
-      lightGradient,
-    };
+    const palette = buildCandyMilkyPalette(h, s, l);
 
     if (paletteCache.has(imageUrl)) {
       paletteCache.delete(imageUrl);

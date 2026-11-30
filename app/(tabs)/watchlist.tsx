@@ -36,6 +36,12 @@ import { LoadingIndicator } from '../../src/components/shared/LoadingIndicator';
 import { getImageUrl, getPersonDetails, getPersonImages, searchTMDB, GLOBAL_CONFIG, setGlobalConfig } from '../../src/tmdb';
 import { isAdultContent } from '../../src/contentSafety';
 import { GENRE_OPTIONS } from '../../src/userPreferences';
+import {
+  buildPairedWatchlistEntries,
+  formatLibraryItemDate,
+  resolveLibraryTimestamp,
+  type WatchlistListEntry,
+} from '../../src/utils/libraryDates';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons, Ionicons, Feather } from '@expo/vector-icons';
@@ -77,13 +83,23 @@ const WatchlistCard = React.memo(({
 }) => {
   const isArtist = activeTab === 1;
   const { colors } = useAppTheme();
-  const imageUrl = !isArtist
-    ? getImageUrl(item.poster_path, 'w342')
-    : getImageUrl(item.profile_path, 'w342');
+  const imagePath = !isArtist
+    ? (item.poster_path || item.backdrop_path || null)
+    : (item.profile_path || item.poster_path || null);
+  const imageUrl = imagePath ? getImageUrl(imagePath, 'w342') : null;
 
   const title = !isArtist ? item.title || item.name : item.name;
   const subtitle = !isArtist ? '' : item.known_for_department || 'Artist';
   const itemType = activeTab === 0 ? 'watchlist' : activeTab === 1 ? 'artist' : 'history';
+  const entryDateLabel = !isArtist
+    ? formatLibraryItemDate(resolveLibraryTimestamp(item, activeTab === 2 ? 'history' : 'watchlist'))
+    : null;
+  const releaseYear = !isArtist && (item.release_date || item.first_air_date)
+    ? String(item.release_date || item.first_air_date).slice(0, 4)
+    : null;
+  const mediaDateSubtext = !isArtist
+    ? [releaseYear, entryDateLabel].filter(Boolean).join(' • ')
+    : null;
 
   return (
     <View style={styles.cardWrapper}>
@@ -91,17 +107,27 @@ const WatchlistCard = React.memo(({
         onPress={() => onPress(item)}
         style={({ pressed }) => [styles.cardContainer, { backgroundColor: colors.surfaceContainer }, pressed && { opacity: 0.85 }]}
       >
-        <Image
-          source={{ uri: imageUrl }}
-          style={[styles.cardImage, { backgroundColor: colors.surfaceContainerHigh }]}
-          contentFit="cover"
-          recyclingKey={imageUrl}
-          cachePolicy="disk"
-        />
+        {imageUrl ? (
+          <Image
+            source={{ uri: imageUrl }}
+            style={[styles.cardImage, { backgroundColor: colors.surfaceContainerHigh }]}
+            contentFit="cover"
+            recyclingKey={`${itemType}-${item.id}-${imageUrl}`}
+            cachePolicy="disk"
+          />
+        ) : (
+          <View style={[styles.cardImage, { backgroundColor: colors.surfaceContainerHigh, justifyContent: 'center', alignItems: 'center' }]}>
+            <Ionicons name={isArtist ? 'person' : 'film-outline'} size={38} color={colors.textSecondary} />
+          </View>
+        )}
         <LinearGradient colors={['transparent', 'rgba(21, 23, 21, 0.8)']} style={styles.cardGradient} />
         <View style={styles.cardContent}>
           <Text style={styles.cardTitle} numberOfLines={2}>{title}</Text>
-          {subtitle ? <Text style={styles.cardSubtitle} numberOfLines={1}>{subtitle}</Text> : null}
+          {subtitle ? (
+            <Text style={styles.cardSubtitle} numberOfLines={1}>{subtitle}</Text>
+          ) : mediaDateSubtext ? (
+            <Text style={styles.cardDateSubtitle} numberOfLines={1}>{mediaDateSubtext}</Text>
+          ) : null}
         </View>
 
         <Pressable
@@ -119,6 +145,13 @@ const WatchlistCard = React.memo(({
 }, (prevProps, nextProps) => {
   return prevProps.item.id === nextProps.item.id &&
     prevProps.item.profile_path === nextProps.item.profile_path &&
+    prevProps.item.poster_path === nextProps.item.poster_path &&
+    prevProps.item.known_for_department === nextProps.item.known_for_department &&
+    prevProps.item.title === nextProps.item.title &&
+    prevProps.item.name === nextProps.item.name &&
+    prevProps.item.added_at === nextProps.item.added_at &&
+    prevProps.item.watchedAt === nextProps.item.watchedAt &&
+    prevProps.item.created_at === nextProps.item.created_at &&
     prevProps.activeTab === nextProps.activeTab;
 });
 
@@ -244,9 +277,11 @@ interface WatchlistFilterDockProps {
   animatedFilterStyle: any;
   sortBy: SortOption;
   sortDirection: 'desc' | 'asc';
+  isByDateActive: boolean;
   selectedMediaType: FilterMediaType;
   selectedGenreIds: number[];
   onOpenSort: () => void;
+  onToggleByDate: () => void;
   onSelectMediaType: (type: FilterMediaType) => void;
   onToggleGenre: (id: number) => void;
 }
@@ -257,9 +292,11 @@ const WatchlistFilterDock = React.memo(({
   animatedFilterStyle,
   sortBy,
   sortDirection,
+  isByDateActive,
   selectedMediaType,
   selectedGenreIds,
   onOpenSort,
+  onToggleByDate,
   onSelectMediaType,
   onToggleGenre,
 }: WatchlistFilterDockProps) => {
@@ -303,6 +340,24 @@ const WatchlistFilterDock = React.memo(({
               : sortBy === 'year'
               ? `Year (${sortDirection.toUpperCase()})`
               : `Title (${sortDirection.toUpperCase()})`}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.8}
+          style={[
+            styles.filterChip,
+            isByDateActive && { backgroundColor: colors.primary },
+          ]}
+          onPress={onToggleByDate}
+        >
+          <Ionicons
+            name="calendar-outline"
+            size={14}
+            color={isByDateActive ? colors.onPrimary : colors.textSecondary}
+          />
+          <Text style={[styles.filterChipText, { color: colors.textSecondary }, isByDateActive && { color: colors.onPrimary }]}>
+            By Date
           </Text>
         </TouchableOpacity>
 
@@ -423,6 +478,7 @@ const WatchListPage = () => {
 
   const [sortBy, setSortBy] = useState<SortOption>('default');
   const [sortDirection, setSortDirection] = useState<'desc' | 'asc'>('desc');
+  const [groupByDate, setGroupByDate] = useState(true);
 
   const [isOptionsMenuOpen, setIsOptionsMenuOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -539,43 +595,57 @@ const WatchListPage = () => {
   useEffect(() => {
     if (activeTab !== 1) return;
 
-    const pending = artists.slice(0, 24).filter((artist) => {
-      const id = Number(artist?.id);
-      if (artist?.profile_path || !Number.isInteger(id) || id <= 0 || attemptedArtistImageLookups.current.has(id)) {
-        return false;
-      }
-      attemptedArtistImageLookups.current.add(id);
-      return true;
-    });
+    const pending = artists
+      .filter((artist) => {
+        const id = Number(artist?.id);
+        if (artist?.profile_path || artist?.poster_path || !Number.isInteger(id) || id <= 0 || attemptedArtistImageLookups.current.has(id)) {
+          return false;
+        }
+        attemptedArtistImageLookups.current.add(id);
+        return true;
+      })
+      .slice(0, 24);
     if (pending.length === 0) return;
 
+    let cancelled = false;
+    const inFlightIds = new Set(pending.map((artist) => Number(artist.id)));
     const resolveImages = async () => {
       const details = await Promise.allSettled(pending.map((artist) =>
-        getPersonDetails(Number(artist.id), { priority: 'low', forceRefresh: true }),
+        getPersonDetails(Number(artist.id), { priority: 'high', throwOnError: true }),
       ));
+      if (cancelled) return;
       const unresolved: { artist: any; detailsError?: unknown }[] = [];
 
       details.forEach((result, index) => {
         const artist = pending[index];
         const id = Number(artist.id);
-        if (result.status === 'fulfilled' && result.value.profile_path) {
+        if (result.status === 'fulfilled' && result.value?.profile_path) {
+          inFlightIds.delete(id);
           const savedArtist = getSavedItems('artist').find((item) => Number(item.id) === id);
           if (savedArtist && !savedArtist.profile_path) {
-            addSavedItem({ ...savedArtist, profile_path: result.value.profile_path }, 'artist');
+            addSavedItem({
+              ...savedArtist,
+              profile_path: result.value.profile_path,
+              known_for_department: savedArtist.known_for_department || result.value.known_for_department,
+            }, 'artist');
           }
         } else {
           unresolved.push({ artist, detailsError: result.status === 'rejected' ? result.reason : undefined });
         }
       });
 
+      if (unresolved.length === 0) return;
+
       // Profile photos are conditional on the detail response; batch all of
       // those fallback image requests together as a second API round trip.
       const images = await Promise.allSettled(unresolved.map(({ artist }) =>
-        getPersonImages(Number(artist.id), { priority: 'low', forceRefresh: true, throwOnError: true }),
+        getPersonImages(Number(artist.id), { priority: 'high', throwOnError: true }),
       ));
+      if (cancelled) return;
       images.forEach((result, index) => {
         const { artist, detailsError } = unresolved[index];
         const id = Number(artist.id);
+        inFlightIds.delete(id);
         if (result.status === 'rejected') {
           console.warn(`[Watchlist] Failed to load TMDB profile image for person ${id}:`, result.reason);
           attemptedArtistImageLookups.current.delete(id);
@@ -595,6 +665,10 @@ const WatchListPage = () => {
     };
 
     void resolveImages().catch((error) => console.warn('[Watchlist] TMDB artist image lookup failed:', error));
+    return () => {
+      cancelled = true;
+      inFlightIds.forEach((id) => attemptedArtistImageLookups.current.delete(id));
+    };
   }, [activeTab, artists]);
 
   const runDailyAutoSync = async () => {
@@ -965,11 +1039,12 @@ const WatchListPage = () => {
     }
 
     if (sortBy === 'default') {
-      const hasTimestamps = list.some((item: any) => Boolean(item?.added_at || item?.created_at || item?.watchedAt));
+      const mode = activeTab === 2 ? 'history' : 'watchlist';
+      const hasTimestamps = list.some((item: any) => resolveLibraryTimestamp(item, mode) !== null);
       if (hasTimestamps) {
         return [...list].sort((a: any, b: any) => {
-          const tA = Number(a?.added_at || a?.created_at || a?.watchedAt || 0);
-          const tB = Number(b?.added_at || b?.created_at || b?.watchedAt || 0);
+          const tA = resolveLibraryTimestamp(a, mode) ?? 0;
+          const tB = resolveLibraryTimestamp(b, mode) ?? 0;
           if (tA && tB && tA !== tB) {
             return sortDirection === 'asc' ? tA - tB : tB - tA;
           }
@@ -1028,16 +1103,77 @@ const WatchListPage = () => {
     }
   }, [router, activeTab]);
 
-  const renderCard = useCallback(({ item }: { item: any }) => {
+  const shouldGroupByDate = (activeTab === 0 || activeTab === 2) && sortBy === 'default' && groupByDate;
+  const listEntries = useMemo(() => {
+    return buildPairedWatchlistEntries(filteredCurrentList, {
+      groupByDate: shouldGroupByDate,
+      mode: activeTab === 2 ? 'history' : 'watchlist',
+      tabKey: activeTab,
+    });
+  }, [filteredCurrentList, shouldGroupByDate, activeTab]);
+
+  const handleToggleByDate = useCallback(() => {
+    if (sortBy !== 'default') {
+      setSortBy('default');
+      setGroupByDate(true);
+    } else {
+      setGroupByDate((prev) => !prev);
+    }
+  }, [sortBy]);
+
+  const renderEntry = useCallback(({ item: entry }: { item: WatchlistListEntry<any> }) => {
+    if (entry.type === 'header') {
+      return (
+        <View style={styles.monthHeaderRow}>
+          <Text style={[styles.monthHeaderText, { color: colors.textSecondary }]}>
+            {entry.label}
+          </Text>
+          <View style={[styles.monthHeaderRule, { backgroundColor: colors.divider }]} />
+          <Text style={[styles.monthHeaderCount, { color: colors.textSecondary }]}>
+            {entry.count}
+          </Text>
+        </View>
+      );
+    }
+
     return (
-      <WatchlistCard
-        item={item}
-        activeTab={activeTab}
-        onRemove={handleRemove}
-        onPress={handleCardPress}
-      />
+      <View style={styles.pairRow}>
+        {entry.items.map((cardItem) => (
+          <WatchlistCard
+            key={`${activeTab}-${cardItem.id}`}
+            item={cardItem}
+            activeTab={activeTab}
+            onRemove={handleRemove}
+            onPress={handleCardPress}
+          />
+        ))}
+      </View>
     );
-  }, [activeTab, handleRemove, handleCardPress]);
+  }, [activeTab, handleRemove, handleCardPress, colors.divider, colors.textSecondary]);
+
+  const renderGroupByDateToggle = () => {
+    if (activeTab !== 0 && activeTab !== 2) return null;
+    return (
+      <TouchableOpacity
+        activeOpacity={0.8}
+        style={styles.sheetItem}
+        onPress={handleToggleByDate}
+      >
+        <View style={[styles.sheetIconCircle, { backgroundColor: shouldGroupByDate ? colors.primary + '20' : colors.surfaceContainerHigh }]}>
+          <Feather name="calendar" size={18} color={shouldGroupByDate ? colors.primary : colors.textSecondary} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.sheetItemTitle, { color: shouldGroupByDate ? colors.primary : colors.text }, shouldGroupByDate && { fontFamily: 'GoogleSansFlex-Bold' }]}>
+            Group by Date
+          </Text>
+          <Text style={[styles.sheetItemSub, { color: colors.textSecondary }]}>
+            Section titles by day added or watched
+          </Text>
+        </View>
+        {shouldGroupByDate && <Ionicons name="checkmark" size={20} color={colors.primary} />}
+      </TouchableOpacity>
+    );
+  };
 
   const handleScroll = useCallback((e: any) => {
     const y = e.nativeEvent.contentOffset.y;
@@ -1159,12 +1295,12 @@ const WatchListPage = () => {
           ) : (
             <LegendList
               ref={flatListRef}
-              data={filteredCurrentList}
-              keyExtractor={(item) => `${activeTab}-${item.id}`}
-              renderItem={renderCard}
-              numColumns={2}
+              data={listEntries}
+              keyExtractor={(entry) => entry.key}
+              getItemType={(entry) => entry.type}
+              renderItem={renderEntry}
               recycleItems={true}
-              estimatedItemSize={CARD_WIDTH * 1.5 + 20}
+              estimatedItemSize={CARD_WIDTH * 1.45}
               drawDistance={SCREEN_HEIGHT}
               contentContainerStyle={[styles.listContent, { paddingTop: insets.top + 115 }]}
               showsVerticalScrollIndicator={false}
@@ -1209,9 +1345,11 @@ const WatchListPage = () => {
         animatedFilterStyle={animatedFilterStyle}
         sortBy={sortBy}
         sortDirection={sortDirection}
+        isByDateActive={shouldGroupByDate}
         selectedMediaType={selectedMediaType}
         selectedGenreIds={selectedGenreIds}
         onOpenSort={() => setIsSortModalOpen(true)}
+        onToggleByDate={handleToggleByDate}
         onSelectMediaType={setSelectedMediaType}
         onToggleGenre={toggleGenre}
       />
@@ -1475,6 +1613,7 @@ const WatchListPage = () => {
                   })}
 
                   <View style={[styles.sheetDivider, { backgroundColor: colors.border }]} />
+                  {renderGroupByDateToggle()}
 
                   <View style={styles.directionRow}>
                     <Text style={[styles.directionLabel, { color: colors.textSecondary }]}>Sort Order:</Text>
@@ -1539,6 +1678,7 @@ const WatchListPage = () => {
               })}
 
               <View style={[styles.sheetDivider, { backgroundColor: colors.border }]} />
+              {renderGroupByDateToggle()}
 
               <View style={styles.directionRow}>
                 <Text style={[styles.directionLabel, { color: colors.textSecondary }]}>Sort Order:</Text>
@@ -1920,7 +2060,38 @@ const styles = StyleSheet.create({
 
   // Grid
   listContent: { paddingHorizontal: 16, paddingBottom: 110 },
+  pairRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  monthHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 6,
+    marginTop: 12,
+    marginBottom: 12,
+  },
+  monthHeaderText: {
+    fontSize: 12,
+    fontFamily: 'GoogleSansFlex-Bold',
+    letterSpacing: 1.4,
+    textTransform: 'uppercase',
+  },
+  monthHeaderRule: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    opacity: 0.7,
+  },
+  monthHeaderCount: {
+    fontSize: 11,
+    fontFamily: 'GoogleSansFlex-Medium',
+    opacity: 0.75,
+  },
   cardWrapper: { width: CARD_WIDTH, marginBottom: 16, marginHorizontal: 5 },
+  cardDateSubtitle: {
+    color: 'rgba(255, 255, 255, 0.78)',
+    fontSize: 11,
+    fontFamily: 'GoogleSansFlex-Medium',
+    marginTop: 3,
+  },
   cardContainer: {
     borderRadius: 14,
     overflow: 'hidden',

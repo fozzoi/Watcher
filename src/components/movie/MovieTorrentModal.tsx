@@ -1,32 +1,32 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
+  Text,
   TouchableOpacity,
   StyleSheet,
   FlatList,
   Modal,
+  Pressable,
+  ScrollView,
   TextInput,
   Linking,
   Dimensions,
   Platform,
   ToastAndroid,
 } from 'react-native';
-import { Text } from 'react-native-paper';
+import { Image } from 'expo-image';
 import { Ionicons, Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { searchTorrents, TorrentResult } from '../../Scraper';
-import { buildInAppTorrentPlayerRoute, enrichMagnetWithTrackers } from '../../utils/torrentStream';
+import { getImageUrl } from '../../tmdb';
 import { logTasteEvent, TASTE_WEIGHTS } from '../../services/tasteProfile';
-import { useAppTheme } from '../../theme';
-import {
-  Host,
-  LoadingIndicator as ComposeLoadingIndicator,
-  CircularProgressIndicator,
-} from '@expo/ui/jetpack-compose';
-import { size } from '@expo/ui/jetpack-compose/modifiers';
+import { useAppTheme, shadows, getActiveGlowShadow, palette } from '../../theme';
+import { buildInAppTorrentPlayerRoute, enrichMagnetWithTrackers } from '../../utils/torrentStream';
 import { LoadingIndicator } from '../shared/LoadingIndicator';
 
 interface MovieTorrentModalProps {
@@ -40,35 +40,29 @@ interface MovieTorrentModalProps {
   genres?: any[];
 }
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+type QualityFilter = 'ALL' | '4K' | '1080p' | '720p';
 
-const C = {
-  bg: '#0D0D10',
-  surface: '#151518',
-  surface2: '#1E1E24',
-  border: '#282832',
-  white: '#FAFAFA',
-  text: '#E5E5EB',
-  muted: '#8A8A96',
-  mutedSoft: '#A8A8B6',
-  red: '#E50914',
-  green: '#30D158',
-  yellow: '#FFD60A',
-  blue: '#3B82F6',
-};
+const QUALITY_FILTERS: { id: QualityFilter; label: string }[] = [
+  { id: 'ALL', label: 'All' },
+  { id: '4K', label: '4K UHD' },
+  { id: '1080p', label: '1080p' },
+  { id: '720p', label: '720p' },
+];
 
-const getQualityInfo = (name: string): { label: string; color: string; bg: string } => {
+const { height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+const getQualityInfo = (name: string): { id: QualityFilter; label: string; color: string; bg: string } => {
   const lower = name.toLowerCase();
   if (lower.includes('2160p') || lower.includes('4k')) {
-    return { label: '4K UHD', color: '#22C55E', bg: 'rgba(34, 197, 94, 0.15)' };
+    return { id: '4K', label: '4K UHD', color: '#30D158', bg: 'rgba(48, 209, 88, 0.14)' };
   }
   if (lower.includes('1080p')) {
-    return { label: '1080p FHD', color: '#3B82F6', bg: 'rgba(59, 130, 246, 0.15)' };
+    return { id: '1080p', label: '1080p FHD', color: '#3B82F6', bg: 'rgba(59, 130, 246, 0.14)' };
   }
   if (lower.includes('720p')) {
-    return { label: '720p HD', color: '#F97316', bg: 'rgba(249, 115, 22, 0.15)' };
+    return { id: '720p', label: '720p HD', color: '#FF9F0A', bg: 'rgba(255, 159, 10, 0.14)' };
   }
-  return { label: 'SD', color: '#9CA3AF', bg: 'rgba(156, 163, 175, 0.15)' };
+  return { id: 'ALL', label: 'SD', color: '#9CA3AF', bg: 'rgba(156, 163, 175, 0.14)' };
 };
 
 const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
@@ -82,14 +76,20 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
   genres,
 }) => {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
+
   const [searchQuery, setSearchQuery] = useState('');
   const [results, setResults] = useState<TorrentResult[]>([]);
+  const [qualityFilter, setQualityFilter] = useState<QualityFilter>('ALL');
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const searchReqIdRef = useRef(0);
   const [downloadingHash, setDownloadingHash] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const posterUrl = poster ? getImageUrl(poster, 'w185') : null;
 
   const showToast = useCallback((msg: string) => {
     if (Platform.OS === 'android') {
@@ -126,6 +126,7 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
     if (visible && title) {
       const initialQuery = `${title} ${year || ''}`.trim();
       setSearchQuery(initialQuery);
+      setQualityFilter('ALL');
       runSearch(initialQuery);
     } else if (!visible) {
       searchReqIdRef.current += 1;
@@ -133,10 +134,21 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
       setSearchError(null);
       setLoading(false);
       setDownloadingHash(null);
+      setCopiedKey(null);
     }
   }, [visible, title, year, runSearch]);
 
+  const filteredResults = useMemo(() => {
+    if (qualityFilter === 'ALL') return results;
+    return results.filter((item) => getQualityInfo(item.name).id === qualityFilter);
+  }, [results, qualityFilter]);
+
+  const secondaryPillBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
+  const cardSurface = isDark ? colors.surfaceContainerHigh : colors.surface;
+  const searchSurface = isDark ? colors.surfaceContainerHigh : colors.surfaceContainerLow;
+
   const handleOpenMagnet = useCallback(async (magnetUrl: string) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (tmdbId) {
       logTasteEvent({
         entity_type: 'download',
@@ -161,12 +173,16 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
     }
   }, [showToast, tmdbId, title, genres]);
 
-  const handleCopyMagnet = useCallback(async (magnetUrl: string) => {
+  const handleCopyMagnet = useCallback(async (magnetUrl: string, key: string) => {
+    void Haptics.selectionAsync();
     await Clipboard.setStringAsync(enrichMagnetWithTrackers(magnetUrl));
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1600);
     showToast('Magnet link copied to clipboard!');
   }, [showToast]);
 
   const handleStreamTorrent = useCallback((magnetUrl: string, fileName: string) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     const playerRoute = buildInAppTorrentPlayerRoute({
       magnetUrl,
       name: fileName,
@@ -192,6 +208,7 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
   }, [showToast, tmdbId, mediaType, poster, title, genres, onClose, router]);
 
   const handleShareAsFile = useCallback(async (url: string, fileName: string) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (tmdbId) {
       logTasteEvent({
         entity_type: 'download',
@@ -240,7 +257,7 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
     } finally {
       setDownloadingHash(null);
     }
-  }, [showToast]);
+  }, [showToast, tmdbId, title, genres]);
 
   if (!visible) return null;
 
@@ -249,62 +266,147 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
       visible={visible}
       animationType="slide"
       transparent
+      statusBarTranslucent
       onRequestClose={onClose}
     >
       <View style={styles.modalOverlay}>
-        <View style={[styles.modalContainer, { backgroundColor: colors.background, borderColor: colors.border }]}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+
+        <View style={[styles.modalContainer, { backgroundColor: colors.surfaceContainer }]}>
           {/* Grab Handle */}
-          <View style={[styles.handleBar, { backgroundColor: colors.border }]} />
+          <View style={styles.handleRow}>
+            <View
+              style={[
+                styles.handleBar,
+                { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(0, 0, 0, 0.16)' },
+              ]}
+            />
+          </View>
 
           {/* Header */}
-          <View style={[styles.header, { borderBottomColor: colors.border }]}>
+          <View style={styles.header}>
             <View style={styles.headerTitleRow}>
-              <View style={[styles.headerIconWrapper, { backgroundColor: colors.badgeBg }]}>
-                <MaterialCommunityIcons name="cloud-download-outline" size={22} color={colors.primary} />
-              </View>
+              {posterUrl ? (
+                <Image
+                  source={{ uri: posterUrl }}
+                  style={[styles.headerPoster, { backgroundColor: colors.surfaceContainerHigh }]}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                />
+              ) : (
+                <View style={[styles.headerIconWrapper, { backgroundColor: colors.badgeBg }]}>
+                  <MaterialCommunityIcons name="play-network-outline" size={22} color={colors.primary} />
+                </View>
+              )}
+
               <View style={{ flex: 1 }}>
                 <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
-                  Torrent Downloads
+                  Stream &amp; Torrents
                 </Text>
-                <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={1}>
-                  {title} {year ? `(${year})` : ''}
-                </Text>
+                <View style={styles.subtitleRow}>
+                  <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={1}>
+                    {title}
+                    {year ? ` (${year})` : ''}
+                  </Text>
+                  {results.length > 0 && !loading ? (
+                    <View style={[styles.countPill, { backgroundColor: colors.badgeBg }]}>
+                      <Text style={[styles.countPillText, { color: colors.primary }]}>
+                        {filteredResults.length}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
               </View>
+
               <TouchableOpacity
-                activeOpacity={0.8}
-                style={[styles.closeBtn, { backgroundColor: colors.surfaceContainerHigh, borderColor: colors.border }]}
+                activeOpacity={0.78}
+                style={[styles.closeBtn, { backgroundColor: searchSurface }]}
                 onPress={onClose}
+                accessibilityLabel="Close torrent modal"
               >
-                <Ionicons name="close" size={20} color={colors.text} />
+                <Ionicons name="close" size={19} color={colors.text} />
               </TouchableOpacity>
             </View>
 
-            {/* Search Input for query refinement */}
-            <View style={[styles.searchBar, { backgroundColor: colors.surfaceContainerHigh, borderColor: colors.border }]}>
+            {/* Search Input */}
+            <View style={[styles.searchBar, { backgroundColor: searchSurface }]}>
               <Ionicons name="search" size={17} color={colors.textSecondary} style={{ marginRight: 8 }} />
               <TextInput
                 style={[styles.searchInput, { color: colors.text }]}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
                 onSubmitEditing={() => runSearch(searchQuery)}
-                placeholder="Search releases (e.g. 1080p, 4K)..."
+                placeholder="Refine query (e.g. 1080p, 4K)…"
                 placeholderTextColor={colors.textSecondary}
                 returnKeyType="search"
               />
               {loading ? (
-                <LoadingIndicator size={20} color={colors.primary} />
+                <LoadingIndicator size={18} color={colors.primary} />
               ) : searchQuery ? (
-                <TouchableOpacity activeOpacity={0.7} onPress={() => runSearch(searchQuery)}>
-                  <Ionicons name="arrow-forward-circle" size={22} color={colors.primary} />
-                </TouchableOpacity>
+                <View style={styles.searchControls}>
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => setSearchQuery('')}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 4 }}
+                  >
+                    <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    style={[styles.searchGoBtn, { backgroundColor: colors.primary }]}
+                    onPress={() => runSearch(searchQuery)}
+                  >
+                    <Ionicons name="arrow-forward" size={14} color={colors.onPrimary} />
+                  </TouchableOpacity>
+                </View>
               ) : null}
             </View>
+
+            {/* Quality Filter Chips */}
+            {results.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterRow}
+              >
+                {QUALITY_FILTERS.map((chip) => {
+                  const active = qualityFilter === chip.id;
+                  return (
+                    <TouchableOpacity
+                      key={chip.id}
+                      activeOpacity={0.82}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setQualityFilter(chip.id);
+                      }}
+                      style={[
+                        styles.filterChip,
+                        { backgroundColor: active ? colors.primary : searchSurface },
+                        active ? getActiveGlowShadow(colors.primary) : shadows.sm,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.filterChipText,
+                          { color: active ? colors.onPrimary : colors.textSecondary },
+                        ]}
+                      >
+                        {chip.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
           </View>
 
-          {/* Toast Notification Banner (iOS fallback) */}
+          {/* Subtle Divider */}
+          <View style={[styles.headerDivider, { backgroundColor: colors.divider }]} />
+
+          {/* Toast Notification Banner (iOS / Web fallback) */}
           {toastMessage ? (
-            <View style={[styles.toastBanner, { backgroundColor: colors.surfaceContainerHigh, borderColor: colors.border }]}>
-              <Ionicons name="information-circle" size={16} color={colors.warning} style={{ marginRight: 6 }} />
+            <View style={[styles.toastBanner, { backgroundColor: cardSurface }]}>
+              <Ionicons name="checkmark-circle" size={16} color={colors.success} style={{ marginRight: 8 }} />
               <Text style={[styles.toastBannerText, { color: colors.text }]}>{toastMessage}</Text>
             </View>
           ) : null}
@@ -313,132 +415,180 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
           {loading && results.length === 0 ? (
             <View style={styles.centerContainer}>
               <LoadingIndicator size={44} color={colors.primary} />
-              <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Searching verified torrent indexers…</Text>
+              <Text style={[styles.loadingText, { color: colors.textSecondary }]}>
+                Searching torrent indexers…
+              </Text>
             </View>
-          ) : results.length === 0 ? (
+          ) : filteredResults.length === 0 ? (
             <View style={styles.centerContainer}>
-              <MaterialCommunityIcons
-                name={searchError ? "cloud-off-outline" : "file-search-outline"}
-                size={48}
-                color={colors.textSecondary}
-              />
+              <View style={[styles.emptyIconCircle, { backgroundColor: searchSurface }]}>
+                <MaterialCommunityIcons
+                  name={searchError ? 'cloud-off-outline' : 'file-search-outline'}
+                  size={34}
+                  color={colors.textSecondary}
+                />
+              </View>
               <Text style={[styles.emptyTitle, { color: colors.text }]}>
-                {searchError ? 'Search failed' : 'No torrents found'}
+                {searchError
+                  ? 'Search failed'
+                  : results.length > 0
+                  ? `No ${qualityFilter} releases`
+                  : 'No torrents found'}
               </Text>
               <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-                {searchError || 'Try adjusting your search query above'}
+                {searchError
+                  ? searchError
+                  : results.length > 0
+                  ? 'Try switching to All qualities above'
+                  : 'Try adjusting your search query above'}
               </Text>
               <TouchableOpacity
-                activeOpacity={0.8}
-                style={[styles.retryBtn, { backgroundColor: colors.surfaceContainerHigh, borderColor: colors.border }]}
-                onPress={() => runSearch(searchQuery)}
+                activeOpacity={0.85}
+                style={[styles.retryBtn, { backgroundColor: colors.primary }, getActiveGlowShadow(colors.primary)]}
+                onPress={() => {
+                  if (results.length > 0 && qualityFilter !== 'ALL') {
+                    setQualityFilter('ALL');
+                  } else {
+                    runSearch(searchQuery);
+                  }
+                }}
               >
-                <Ionicons name="refresh" size={16} color={colors.text} style={{ marginRight: 6 }} />
-                <Text style={[styles.retryBtnText, { color: colors.text }]}>Retry Search</Text>
+                <Ionicons
+                  name={results.length > 0 && qualityFilter !== 'ALL' ? 'layers-outline' : 'refresh'}
+                  size={16}
+                  color={colors.onPrimary}
+                  style={{ marginRight: 6 }}
+                />
+                <Text style={[styles.retryBtnText, { color: colors.onPrimary }]}>
+                  {results.length > 0 && qualityFilter !== 'ALL' ? 'Show All Releases' : 'Retry Search'}
+                </Text>
               </TouchableOpacity>
             </View>
           ) : (
             <FlatList
-              data={results}
+              data={filteredResults}
               keyExtractor={(item, index) => `${item.url}-${index}`}
-              contentContainerStyle={styles.listContent}
+              contentContainerStyle={[
+                styles.listContent,
+                { paddingBottom: Math.max(insets.bottom, 20) + 18 },
+              ]}
               showsVerticalScrollIndicator={false}
-              renderItem={({ item }) => {
+              renderItem={({ item, index }) => {
                 const quality = getQualityInfo(item.name);
                 const seeds = item.seeds || 0;
-                let seedColor = C.red;
-                if (seeds > 40) seedColor = C.green;
-                else if (seeds > 10) seedColor = C.yellow;
+                let seedColor = palette.red;
+                if (seeds > 40) seedColor = palette.green;
+                else if (seeds > 10) seedColor = palette.yellow;
 
                 const match = item.url.match(/urn:btih:([a-fA-F0-9]{40})/i);
                 const hash = match ? match[1].toUpperCase() : null;
+                const itemKey = hash || `${item.url}-${index}`;
                 const isDownloadingThis = downloadingHash === hash;
+                const isCopied = copiedKey === itemKey;
 
                 return (
-                  <View style={[styles.card, { backgroundColor: colors.surfaceContainer, borderColor: colors.border }]}>
-                    {/* Top Row: Title & Quality */}
+                  <View style={[styles.card, { backgroundColor: cardSurface }]}>
+                    {/* Top Row: Quality, Indexer & Size */}
                     <View style={styles.cardHeader}>
-                      <View style={[styles.qualityBadge, { backgroundColor: quality.bg, borderColor: quality.color + '40' }]}>
-                        <Text style={[styles.qualityText, { color: quality.color }]}>{quality.label}</Text>
+                      <View style={styles.cardHeaderLeft}>
+                        <View style={[styles.qualityBadge, { backgroundColor: quality.bg }]}>
+                          <Text style={[styles.qualityText, { color: quality.color }]}>{quality.label}</Text>
+                        </View>
+
+                        <View style={[styles.metaChip, { backgroundColor: secondaryPillBg }]}>
+                          <MaterialCommunityIcons name="harddisk" size={12} color={colors.textSecondary} />
+                          <Text style={[styles.metaChipText, { color: colors.text }]}>{item.size}</Text>
+                        </View>
                       </View>
+
                       {item.source ? (
-                        <View style={[styles.sourceBadge, { backgroundColor: colors.surfaceContainerHigh }]}>
+                        <View style={[styles.metaChip, { backgroundColor: secondaryPillBg }]}>
                           <Text style={[styles.sourceText, { color: colors.textSecondary }]}>{item.source}</Text>
                         </View>
                       ) : null}
                     </View>
 
-                    {/* Torrent Title */}
+                    {/* Release Title */}
                     <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={2}>
                       {item.name}
                     </Text>
 
-                    {/* Stats Row */}
+                    {/* Swarm Health */}
                     <View style={styles.statsRow}>
                       <View style={styles.statPill}>
-                        <Feather name="arrow-up" size={12} color={seedColor} />
-                        <Text style={[styles.statValue, { color: seedColor }]}>{seeds} Seeds</Text>
+                        <View style={[styles.seedDot, { backgroundColor: seedColor }]} />
+                        <Text style={[styles.statValue, { color: seedColor }]}>{seeds} seeds</Text>
                       </View>
-
-                      <View style={styles.statPill}>
-                        <Feather name="arrow-down" size={12} color={colors.textSecondary} />
-                        <Text style={[styles.statValue, { color: colors.textSecondary }]}>{item.peers || 0} Peers</Text>
-                      </View>
-
-                      <View style={[styles.dotSeparator, { backgroundColor: colors.border }]} />
-
-                      <View style={styles.statPill}>
-                        <MaterialCommunityIcons name="harddisk" size={12} color={colors.textSecondary} />
-                        <Text style={[styles.sizeText, { color: colors.text }]}>{item.size}</Text>
-                      </View>
+                      <Text style={[styles.statDivider, { color: colors.textMuted }]}>•</Text>
+                      <Text style={[styles.statValue, { color: colors.textSecondary }]}>
+                        {item.peers || 0} peers
+                      </Text>
                     </View>
 
-                    {/* Primary Stream Torrent Button */}
+                    {/* Primary Stream CTA */}
                     <TouchableOpacity
                       activeOpacity={0.88}
-                      style={[styles.streamTorrentBtn, { backgroundColor: colors.primary }]}
+                      style={[
+                        styles.streamTorrentBtn,
+                        { backgroundColor: colors.primary },
+                        getActiveGlowShadow(colors.primary),
+                      ]}
                       onPress={() => handleStreamTorrent(item.url, item.name)}
                     >
-                      <Ionicons name="play" size={15} color={colors.onPrimary} style={{ marginRight: 6 }} />
-                      <Text style={[styles.streamTorrentText, { color: colors.onPrimary }]}>Stream Torrent</Text>
+                      <Ionicons name="play" size={16} color={colors.onPrimary} style={{ marginRight: 7 }} />
+                      <Text style={[styles.streamTorrentText, { color: colors.onPrimary }]}>
+                        Stream in Fullscreen
+                      </Text>
                     </TouchableOpacity>
 
-                    {/* Action Buttons Row */}
+                    {/* Secondary Actions */}
                     <View style={styles.cardActionsRow}>
-                      {/* Share .torrent file button */}
                       <TouchableOpacity
-                        activeOpacity={0.85}
-                        style={[styles.shareFileBtn, { backgroundColor: colors.surfaceContainerHigh, borderColor: colors.border }]}
+                        activeOpacity={0.82}
+                        style={[styles.secondaryActionBtn, { backgroundColor: secondaryPillBg }]}
                         onPress={() => handleShareAsFile(item.url, item.name)}
                         disabled={isDownloadingThis}
                       >
                         {isDownloadingThis ? (
-                          <LoadingIndicator size={16} color={colors.text} />
+                          <LoadingIndicator size={15} color={colors.text} />
                         ) : (
                           <>
-                            <Feather name="share-2" size={15} color={colors.text} style={{ marginRight: 6 }} />
-                            <Text style={[styles.shareFileText, { color: colors.text }]}>Share .torrent</Text>
+                            <Feather name="download" size={14} color={colors.text} style={{ marginRight: 6 }} />
+                            <Text style={[styles.secondaryActionText, { color: colors.text }]}>.torrent</Text>
                           </>
                         )}
                       </TouchableOpacity>
 
-                      {/* Copy Magnet Link Icon Button */}
                       <TouchableOpacity
-                        activeOpacity={0.85}
-                        style={[styles.copyMagnetBtn, { backgroundColor: colors.surfaceContainerHigh, borderColor: colors.border }]}
-                        onPress={() => handleCopyMagnet(item.url)}
-                      >
-                        <Feather name="copy" size={15} color={colors.textSecondary} />
-                      </TouchableOpacity>
-
-                      {/* Open Magnet Button */}
-                      <TouchableOpacity
-                        activeOpacity={0.88}
-                        style={[styles.openMagnetBtn, { backgroundColor: colors.surfaceContainerHigh, borderColor: colors.border }]}
+                        activeOpacity={0.82}
+                        style={[styles.secondaryActionBtn, { backgroundColor: secondaryPillBg }]}
                         onPress={() => handleOpenMagnet(item.url)}
                       >
-                        <MaterialCommunityIcons name="magnet" size={16} color={colors.primary} style={{ marginRight: 6 }} />
-                        <Text style={[styles.openMagnetText, { color: colors.text }]}>Magnet</Text>
+                        <MaterialCommunityIcons
+                          name="magnet"
+                          size={15}
+                          color={colors.primary}
+                          style={{ marginRight: 6 }}
+                        />
+                        <Text style={[styles.secondaryActionText, { color: colors.text }]}>Magnet</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        activeOpacity={0.82}
+                        style={[
+                          styles.copyMagnetBtn,
+                          {
+                            backgroundColor: isCopied ? 'rgba(48, 209, 88, 0.16)' : secondaryPillBg,
+                          },
+                        ]}
+                        onPress={() => handleCopyMagnet(item.url, itemKey)}
+                        accessibilityLabel="Copy magnet link"
+                      >
+                        <Feather
+                          name={isCopied ? 'check' : 'copy'}
+                          size={15}
+                          color={isCopied ? palette.green : colors.textSecondary}
+                        />
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -457,100 +607,138 @@ export default React.memo(MovieTorrentModal);
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
     justifyContent: 'flex-end',
   },
   modalContainer: {
     height: SCREEN_HEIGHT * 0.88,
-    backgroundColor: C.bg,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingTop: 12,
-    borderWidth: 1,
-    borderColor: C.border,
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
+    ...shadows.xl,
+  },
+  handleRow: {
+    alignItems: 'center',
+    paddingTop: 10,
+    paddingBottom: 6,
   },
   handleBar: {
-    width: 44,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: '#353540',
-    alignSelf: 'center',
-    marginBottom: 12,
+    width: 38,
+    height: 4,
+    borderRadius: 2,
   },
   header: {
     paddingHorizontal: 20,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: C.border,
+    paddingTop: 6,
+    paddingBottom: 12,
   },
   headerTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 14,
+    gap: 12,
+  },
+  headerPoster: {
+    width: 44,
+    height: 64,
+    borderRadius: 10,
+    ...shadows.md,
   },
   headerIconWrapper: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(229, 9, 20, 0.12)',
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
   },
   title: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '800',
-    color: C.white,
-    letterSpacing: -0.2,
+    letterSpacing: -0.3,
+  },
+  subtitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 3,
   },
   subtitle: {
-    fontSize: 12,
-    color: C.mutedSoft,
+    fontSize: 12.5,
     fontWeight: '500',
-    marginTop: 2,
+    flexShrink: 1,
+  },
+  countPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  countPillText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: C.surface,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: C.border,
+    ...shadows.sm,
   },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: C.surface,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: Platform.OS === 'ios' ? 10 : 4,
-    borderWidth: 1,
-    borderColor: C.border,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: Platform.OS === 'ios' ? 11 : 6,
+    ...shadows.sm,
   },
   searchInput: {
     flex: 1,
-    color: C.white,
     fontSize: 13.5,
     fontWeight: '500',
+  },
+  searchControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  searchGoBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingTop: 12,
+    paddingBottom: 2,
+  },
+  filterChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  headerDivider: {
+    height: StyleSheet.hairlineWidth,
   },
   toastBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: C.surface2,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    marginHorizontal: 20,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginHorizontal: 16,
     marginTop: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: C.border,
+    borderRadius: 14,
+    ...shadows.md,
   },
   toastBannerText: {
-    color: C.white,
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 12.5,
+    fontWeight: '600',
     flex: 1,
   },
   centerContainer: {
@@ -561,173 +749,158 @@ const styles = StyleSheet.create({
     paddingBottom: 60,
   },
   loadingText: {
-    color: C.mutedSoft,
-    fontSize: 13,
+    fontSize: 13.5,
     marginTop: 14,
     fontWeight: '500',
   },
+  emptyIconCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.md,
+  },
   emptyTitle: {
-    color: C.white,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
-    marginTop: 14,
+    marginTop: 16,
   },
   emptySubtitle: {
-    color: C.muted,
     fontSize: 13,
-    marginTop: 4,
+    marginTop: 6,
     textAlign: 'center',
+    lineHeight: 19,
   },
   retryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: C.surface2,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 18,
-    marginTop: 18,
-    borderWidth: 1,
-    borderColor: C.border,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 999,
+    marginTop: 20,
   },
   retryBtnText: {
-    color: C.white,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   listContent: {
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingTop: 14,
     gap: 12,
-    paddingBottom: 40,
   },
   card: {
-    backgroundColor: C.surface,
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: C.border,
+    borderRadius: 20,
+    padding: 15,
+    ...shadows.md,
   },
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    marginBottom: 9,
+    gap: 8,
+  },
+  cardHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
   },
   qualityBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
   },
   qualityText: {
     fontSize: 10.5,
     fontWeight: '800',
     letterSpacing: 0.4,
   },
-  sourceBadge: {
-    backgroundColor: C.surface2,
+  metaChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  metaChipText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   sourceText: {
-    color: C.mutedSoft,
     fontSize: 10.5,
     fontWeight: '600',
   },
   cardTitle: {
-    color: C.white,
-    fontSize: 13.5,
-    fontWeight: '600',
-    lineHeight: 18,
-    marginBottom: 10,
+    fontSize: 14,
+    fontWeight: '700',
+    lineHeight: 20,
+    marginBottom: 8,
+    letterSpacing: -0.15,
   },
   statsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 13,
     gap: 8,
   },
   statPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
+  },
+  seedDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  statDivider: {
+    fontSize: 12,
   },
   statValue: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
-    color: C.mutedSoft,
-  },
-  dotSeparator: {
-    width: 3,
-    height: 3,
-    borderRadius: 1.5,
-    backgroundColor: C.muted,
-  },
-  sizeText: {
-    color: C.white,
-    fontSize: 11.5,
-    fontWeight: '700',
   },
   streamTorrentBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 12,
+    height: 44,
+    borderRadius: 14,
     marginBottom: 8,
   },
   streamTorrentText: {
-    color: '#FFF',
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '700',
+    letterSpacing: -0.1,
   },
   cardActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  shareFileBtn: {
+  secondaryActionBtn: {
     flex: 1,
+    height: 38,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: C.surface2,
-    paddingVertical: 9,
-    paddingHorizontal: 12,
     borderRadius: 12,
-    borderWidth: 1,
-    borderColor: C.border,
+    paddingHorizontal: 10,
+    ...shadows.sm,
   },
-  shareFileText: {
-    color: C.text,
+  secondaryActionText: {
     fontSize: 12,
     fontWeight: '600',
   },
   copyMagnetBtn: {
-    width: 38,
+    width: 40,
     height: 38,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: C.surface2,
     borderRadius: 12,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  openMagnetBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: C.red,
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  openMagnetText: {
-    color: '#FFF',
-    fontSize: 12,
-    fontWeight: '700',
+    ...shadows.sm,
   },
 });

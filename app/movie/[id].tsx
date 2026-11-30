@@ -1336,7 +1336,7 @@ export default function DetailPage() {
     : colors.background;
 
   const heroGradientColors: readonly [string, string, ...string[]] = isAmbientActive
-    ? ['transparent', 'rgba(255,255,255,0.06)', detailsBg]
+    ? (palette?.gradient || ['transparent', 'rgba(255,255,255,0.08)', detailsBg])
     : (isDark
         ? ['rgba(10,10,11,0.1)', 'transparent', detailsBg]
         : ['rgba(255,255,255,0.1)', 'transparent', detailsBg]);

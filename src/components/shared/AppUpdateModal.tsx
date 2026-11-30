@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { 
-  View, Text, Modal, ScrollView, TouchableOpacity, 
+  View, Text, Modal, Pressable, ScrollView, TouchableOpacity, 
   StyleSheet, Dimensions 
 } from 'react-native';
 import { LoadingIndicator } from './LoadingIndicator';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { UpdateCheckResult, downloadAndInstallApk } from '../../updater';
 import { ThemedDialog } from './ThemedDialog';
+import { useAppTheme, shadows, getActiveGlowShadow } from '../../theme';
 
 interface AppUpdateModalProps {
   visible: boolean;
@@ -17,6 +18,7 @@ interface AppUpdateModalProps {
 const { width } = Dimensions.get('window');
 
 const AppUpdateModal = ({ visible, onClose, updateResult }: AppUpdateModalProps) => {
+  const { colors } = useAppTheme();
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -52,35 +54,37 @@ const AppUpdateModal = ({ visible, onClose, updateResult }: AppUpdateModalProps)
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="fade"
       onRequestClose={() => { if (!downloading) onClose(); }}
     >
-      <View style={styles.modalOverlay}>
-        <View style={styles.modalCard}>
-          <View style={styles.modalIconContainer}>
-            <MaterialCommunityIcons name="update" size={34} color="#E50914" />
+      <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => { if (!downloading) onClose(); }} />
+        <View style={[styles.modalCard, { backgroundColor: colors.surfaceContainer }]}>
+          <View style={[styles.modalIconContainer, { backgroundColor: colors.badgeBg }]}>
+            <MaterialCommunityIcons name="update" size={32} color={colors.primary} />
           </View>
 
-          <Text style={styles.modalTitle}>{updateResult.releaseName || 'New Update Available!'}</Text>
-          <Text style={styles.modalVersionTag}>Version {updateResult.latestVersion}{formattedSize}</Text>
+          <Text style={[styles.modalTitle, { color: colors.text }]}>{updateResult.releaseName || 'New Update Available!'}</Text>
+          <Text style={[styles.modalVersionTag, { color: colors.primary }]}>Version {updateResult.latestVersion}{formattedSize}</Text>
 
           {updateResult.releaseNotes ? (
-            <ScrollView style={styles.modalNotesScroll} showsVerticalScrollIndicator={false}>
-              <Text style={styles.modalNotesHeader}>What's New:</Text>
-              <Text style={styles.modalNotesText}>{updateResult.releaseNotes}</Text>
+            <ScrollView style={[styles.modalNotesScroll, { backgroundColor: colors.surfaceContainerLow }]} showsVerticalScrollIndicator={false}>
+              <Text style={[styles.modalNotesHeader, { color: colors.text }]}>What's New:</Text>
+              <Text style={[styles.modalNotesText, { color: colors.textSecondary }]}>{updateResult.releaseNotes}</Text>
             </ScrollView>
           ) : (
-            <Text style={styles.modalSubtitle}>
+            <Text style={[styles.modalSubtitle, { color: colors.textSecondary }]}>
               A new version of Watcher is ready to download and install with new features, performance improvements, and bug fixes.
             </Text>
           )}
 
           {downloading && (
             <View style={styles.progressContainer}>
-              <View style={styles.progressBarBg}>
-                <View style={[styles.progressBarFill, { width: `${Math.round(downloadProgress * 100)}%` }]} />
+              <View style={[styles.progressBarBg, { backgroundColor: colors.surfaceContainerHigh }]}>
+                <View style={[styles.progressBarFill, { width: `${Math.round(downloadProgress * 100)}%`, backgroundColor: colors.primary }]} />
               </View>
-              <Text style={styles.progressText}>
+              <Text style={[styles.progressText, { color: colors.textSecondary }]}>
                 {downloadProgress >= 1 ? 'Launching Android Installer...' : `Downloading APK... ${Math.round(downloadProgress * 100)}%`}
               </Text>
             </View>
@@ -91,9 +95,9 @@ const AppUpdateModal = ({ visible, onClose, updateResult }: AppUpdateModalProps)
               <TouchableOpacity 
                 activeOpacity={0.8} 
                 onPress={onClose} 
-                style={styles.modalCancelBtn}
+                style={[styles.modalCancelBtn, { backgroundColor: colors.surfaceContainerHigh }]}
               >
-                <Text style={styles.modalCancelText}>Later</Text>
+                <Text style={[styles.modalCancelText, { color: colors.text }]}>Later</Text>
               </TouchableOpacity>
             )}
 
@@ -101,12 +105,12 @@ const AppUpdateModal = ({ visible, onClose, updateResult }: AppUpdateModalProps)
               activeOpacity={0.8} 
               disabled={downloading}
               onPress={handleStartUpdate} 
-              style={[styles.modalConfirmBtn, downloading && { opacity: 0.7 }]}
+              style={[styles.modalConfirmBtn, { backgroundColor: colors.primary }, getActiveGlowShadow(colors.primary), downloading && { opacity: 0.7 }]}
             >
               {downloading ? (
-                <LoadingIndicator size="small" color="#FFFFFF" />
+                <LoadingIndicator size="small" color={colors.onPrimary} />
               ) : (
-                <Text style={styles.modalConfirmText}>Download & Install</Text>
+                <Text style={[styles.modalConfirmText, { color: colors.onPrimary }]}>Download &amp; Install</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -139,46 +143,39 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: Math.min(width - 40, 380),
     backgroundColor: '#1C1C1E',
-    borderRadius: 24,
+    borderRadius: 28,
     padding: 24,
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.5,
-    shadowRadius: 20,
-    elevation: 10,
+    ...shadows.xl,
   },
   modalIconContainer: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: 'rgba(229, 9, 20, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(229, 9, 20, 0.3)',
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    backgroundColor: 'rgba(229, 9, 20, 0.14)',
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 16,
   },
   modalTitle: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: 18.5,
+    fontWeight: '800',
     color: '#FFFFFF',
     textAlign: 'center',
     marginBottom: 4,
+    letterSpacing: -0.2,
   },
   modalVersionTag: {
     fontSize: 13,
     color: '#E50914',
-    fontWeight: '500',
+    fontWeight: '600',
     marginBottom: 14,
   },
   modalSubtitle: {
     fontSize: 13,
     color: '#A0A0A0',
     textAlign: 'center',
-    lineHeight: 18,
+    lineHeight: 19,
     marginBottom: 20,
     fontWeight: '400',
   },
@@ -186,11 +183,10 @@ const styles = StyleSheet.create({
     maxHeight: 140,
     width: '100%',
     backgroundColor: '#121212',
-    borderRadius: 12,
-    padding: 12,
+    borderRadius: 14,
+    padding: 13,
     marginBottom: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.04)',
+    ...shadows.sm,
   },
   modalNotesHeader: {
     fontSize: 12,

@@ -634,4 +634,41 @@ describe('Android cloudSync, database, and progress synchronization', () => {
     expect(fightClubVibes?.items[0].title).toBe('Se7en');
     expect(mockDeviceEvents.some(e => e.event === 'watcher_ai_chat_synced')).toBe(true);
   });
+
+  test('preserves profile_path and artist metadata when syncing favoriteArtists mutations', async () => {
+    mockAsyncStorage.set('cloud_auth_token', 'tok-1');
+    mockAsyncStorage.set('cloud_auth_user', JSON.stringify({ userId: 'u-1', email: 'a@b.c', name: 'A', picture: '' }));
+
+    const database = require('../database') as typeof import('../database');
+    const cloudSyncMod = require('../cloudSync') as typeof import('../cloudSync');
+    database.setCloudOnlyMode(true, { watchlist: [], history: [], favoriteArtists: [] });
+    database.setOnSavedItemsChangedListener((mutation) => cloudSyncMod.queueCloudMutation(mutation));
+
+    mockAxiosPost.mockResolvedValueOnce({ status: 200, data: { status: 'mutated', revision: 7 } });
+
+    database.addSavedItem({
+      id: 287,
+      media_type: 'person',
+      name: 'Brad Pitt',
+      profile_path: '/brad-pitt.jpg',
+      known_for_department: 'Acting',
+      popularity: 42.5,
+    }, 'artist');
+
+    await cloudSyncMod.waitForPendingOutboxWrites();
+    await new Promise(res => setTimeout(res, 15));
+
+    const artistCall = mockAxiosPost.mock.calls.find(
+      (call: any[]) => call[1]?.mutation?.type === 'favoriteArtists'
+    );
+    expect(artistCall).toBeDefined();
+    expect(artistCall?.[1]?.mutation?.item).toMatchObject({
+      id: 287,
+      media_type: 'person',
+      name: 'Brad Pitt',
+      profile_path: '/brad-pitt.jpg',
+      known_for_department: 'Acting',
+      popularity: 42.5,
+    });
+  });
 });

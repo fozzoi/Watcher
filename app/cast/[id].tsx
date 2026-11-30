@@ -426,6 +426,7 @@ export default function CastDetails() {
     try {
       toggleWatchlistGlobal({
         id: person.id,
+        media_type: 'person',
         name: person.name,
         profile_path: person.profile_path || personImages.find(image => image.file_path)?.file_path || null,
         known_for_department: person.known_for_department,
@@ -501,7 +502,7 @@ export default function CastDetails() {
     : colors.background;
 
   const heroGradientColors: readonly [string, string, ...string[]] = isAmbientActive
-    ? ['transparent', 'rgba(255,255,255,0.06)', detailsBg]
+    ? (palette?.gradient || ['transparent', 'rgba(255,255,255,0.08)', detailsBg])
     : (isDark
         ? ['rgba(10,10,11,0.1)', 'transparent', detailsBg]
         : ['rgba(255,255,255,0.1)', 'transparent', detailsBg]);

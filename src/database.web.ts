@@ -183,6 +183,9 @@ export const addSavedItem = (item: any, type: SavedItemType) => {
     id: Number(item.id),
     added_at: item.added_at || item.created_at || now,
     created_at: item.created_at || item.added_at || now,
+    ...(type === 'history'
+      ? { watchedAt: item.watchedAt || item.added_at || item.created_at || now }
+      : {}),
   };
   if (cloudOnlyMode) {
     const rowId = itemRowId(stampedItem, type);

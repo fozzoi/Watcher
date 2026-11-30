@@ -537,10 +537,30 @@ async function prepareLocalLibraryForAccount(userId: string) {
   await AsyncStorage.setItem('cloud_local_library_owner', userId);
 }
 
-function compactMediaItemForSync(raw: any) {
+function compactMediaItemForSync(raw: any, opType?: string) {
   if (!raw || typeof raw !== 'object') return raw;
   const id = Number(raw.id ?? raw.media_id);
   if (!Number.isFinite(id) || id <= 0) return raw;
+  const isArtist =
+    opType === 'favoriteArtists' ||
+    opType === 'artist' ||
+    raw.media_type === 'person' ||
+    raw.profile_path !== undefined ||
+    raw.known_for_department !== undefined;
+  if (isArtist) {
+    return {
+      id,
+      media_type: 'person',
+      name: String(raw.name || raw.title || '').slice(0, 300),
+      title: String(raw.title || raw.name || '').slice(0, 300),
+      profile_path: raw.profile_path ? String(raw.profile_path).slice(0, 200) : null,
+      poster_path: raw.poster_path ? String(raw.poster_path).slice(0, 200) : null,
+      known_for_department: raw.known_for_department ? String(raw.known_for_department).slice(0, 80) : undefined,
+      popularity: typeof raw.popularity === 'number' ? Number(raw.popularity.toFixed(1)) : undefined,
+      added_at: raw.added_at || raw.created_at || Date.now(),
+      created_at: raw.created_at || raw.added_at || Date.now(),
+    };
+  }
   const fallbackType = raw.first_air_date && !raw.release_date ? 'tv' : 'movie';
   return {
     id,
@@ -573,7 +593,7 @@ async function enqueueCloudOperation(operation: any): Promise<void> {
       const outbox = await readOutboxRaw(user.userId);
       const nextOp = { ...operation, operationId: Crypto.randomUUID(), clientTimestamp: Date.now() };
       if (nextOp.item && typeof nextOp.item === 'object') {
-        nextOp.item = compactMediaItemForSync(nextOp.item);
+        nextOp.item = compactMediaItemForSync(nextOp.item, nextOp.type);
       }
 
       // Coalesce pending non-in-flight librarySnapshotMerge so multiple restores/merges don't queue multiple full payloads
@@ -708,7 +728,7 @@ export async function flushCloudOutbox(options?: { ignoreBackoff?: boolean }): P
         const opStart = Date.now();
         try {
           if (operation.item && typeof operation.item === 'object') {
-            operation.item = compactMediaItemForSync(operation.item);
+            operation.item = compactMediaItemForSync(operation.item, operation.type);
           }
           const isSnapshotMerge = operation.type === 'librarySnapshotMerge' && operation.action === 'merge';
           const requestBody = isSnapshotMerge

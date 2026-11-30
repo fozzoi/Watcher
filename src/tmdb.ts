@@ -757,16 +757,18 @@ const fetchDoublePage = async (
 
 export const getImageUrl = (path: string | null, size: string = "w500"): string => {
   if (!path) return "https://via.placeholder.com/500x750?text=No+Image";
+  if (/^https?:\/\//i.test(path)) return path;
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
 
   // 1. Small cards & thumbnails are PROTECTED from memory inflation:
   // w185, w154, w92, and card-size w342 are locked to prevent huge bitmap RAM usage
   if (size === "w185" || size === "w154" || size === "w92" || size === "w342") {
-    return `https://image.tmdb.org/t/p/${size}${path}`;
+    return `https://image.tmdb.org/t/p/${size}${normalizedPath}`;
   }
 
   // 2. Explicit zoom requests always receive the fullest resolution
   if (size === "original") {
-    return `https://image.tmdb.org/t/p/original${path}`;
+    return `https://image.tmdb.org/t/p/original${normalizedPath}`;
   }
 
   let finalSize = size;
@@ -776,7 +778,7 @@ export const getImageUrl = (path: string | null, size: string = "w500"): string 
     else if (size === "w780") finalSize = "w1280";
     else if (size === "h632") finalSize = "original";
   }
-  return `https://image.tmdb.org/t/p/${finalSize}${path}`;
+  return `https://image.tmdb.org/t/p/${finalSize}${normalizedPath}`;
 };
 
 // ==========================================
