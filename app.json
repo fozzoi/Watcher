@@ -2,7 +2,7 @@
   "expo": {
     "name": "Watcher",
     "slug": "Watcher",
-    "version": "3.1.9",
+    "version": "3.1.10",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "myapp",
@@ -10,10 +10,11 @@
     "backgroundColor": "#000000",
     "android": {
       "googleServicesFile": "./google-services.json",
+      "icon": "./assets/android-icon.png",
       "backgroundColor": "#000000",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#000000"
+        "foregroundImage": "./assets/android-adaptive-icon.png",
+        "backgroundColor": "#D91C24"
       },
       "package": "com.thewatcher.dev",
       "runtimeVersion": {
@@ -54,8 +55,8 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 200,
+          "image": "./assets/images/splash-icon-round.png",
+          "imageWidth": 192,
           "resizeMode": "contain",
           "backgroundColor": "#000000"
         }
