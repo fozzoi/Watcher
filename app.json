@@ -39,7 +39,7 @@
     "web": {
       "bundler": "metro",
       "output": "single",
-      "favicon": "assets/adaptive-icon.png",
+      "favicon": "./assets/images/splash-icon-round.png",
       "backgroundColor": "#000000"
     },
     "plugins": [

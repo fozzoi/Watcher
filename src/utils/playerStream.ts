@@ -39,6 +39,23 @@ export const buildProviderUrl = (
     : `https://www.movy.sx/movie/${tmdbId}?autoplay=true&autoplay=1`;
 };
 
+export const parseSafeTorrentPlayerUrl = (rawUrl?: string | string[] | null): string | null => {
+  const candidate = Array.isArray(rawUrl) ? rawUrl[0] : rawUrl;
+  if (!candidate) return null;
+  try {
+    const parsed = new URL(candidate.trim());
+    if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'lite.utorrent.com') {
+      return null;
+    }
+    if (!parsed.pathname.startsWith('/player')) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+};
+
 export const isHttpErrorStatus = (statusCode?: number): boolean =>
   typeof statusCode === 'number' && statusCode >= 400;
 

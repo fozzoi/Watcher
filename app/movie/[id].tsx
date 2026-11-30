@@ -2339,6 +2339,7 @@ export default function DetailPage() {
         year={(movie?.release_date || movie?.first_air_date)?.slice(0, 4)}
         mediaType={movie?.media_type}
         tmdbId={movie?.id}
+        poster={movie?.poster_path}
         genres={movie?.genres}
       />
     </View>

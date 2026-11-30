@@ -16,7 +16,9 @@ import { Ionicons, Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as Clipboard from 'expo-clipboard';
+import { useRouter } from 'expo-router';
 import { searchTorrents, TorrentResult } from '../../Scraper';
+import { buildInAppTorrentPlayerRoute, enrichMagnetWithTrackers } from '../../utils/torrentStream';
 import { logTasteEvent, TASTE_WEIGHTS } from '../../services/tasteProfile';
 import { useAppTheme } from '../../theme';
 import {
@@ -34,6 +36,7 @@ interface MovieTorrentModalProps {
   year?: string;
   mediaType?: string;
   tmdbId?: number;
+  poster?: string;
   genres?: any[];
 }
 
@@ -73,9 +76,12 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
   onClose,
   title,
   year,
+  mediaType,
   tmdbId,
+  poster,
   genres,
 }) => {
+  const router = useRouter();
   const { colors, isDark } = useAppTheme();
   const [searchQuery, setSearchQuery] = useState('');
   const [results, setResults] = useState<TorrentResult[]>([]);
@@ -140,24 +146,50 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
         weight: TASTE_WEIGHTS.TORRENT_DOWNLOAD,
       });
     }
+    const targetUrl = enrichMagnetWithTrackers(magnetUrl);
     try {
-      const supported = await Linking.canOpenURL(magnetUrl);
+      const supported = await Linking.canOpenURL(targetUrl);
       if (supported) {
-        await Linking.openURL(magnetUrl);
+        await Linking.openURL(targetUrl);
       } else {
-        await Clipboard.setStringAsync(magnetUrl);
+        await Clipboard.setStringAsync(targetUrl);
         showToast('Magnet copied! Open in your torrent client (e.g. Flud).');
       }
     } catch {
-      await Clipboard.setStringAsync(magnetUrl);
+      await Clipboard.setStringAsync(targetUrl);
       showToast('Magnet link copied to clipboard!');
     }
   }, [showToast, tmdbId, title, genres]);
 
   const handleCopyMagnet = useCallback(async (magnetUrl: string) => {
-    await Clipboard.setStringAsync(magnetUrl);
+    await Clipboard.setStringAsync(enrichMagnetWithTrackers(magnetUrl));
     showToast('Magnet link copied to clipboard!');
   }, [showToast]);
+
+  const handleStreamTorrent = useCallback((magnetUrl: string, fileName: string) => {
+    const playerRoute = buildInAppTorrentPlayerRoute({
+      magnetUrl,
+      name: fileName,
+      tmdbId,
+      mediaType,
+      poster,
+    });
+    if (!playerRoute) {
+      showToast('Streaming is only available for magnet links.');
+      return;
+    }
+    if (tmdbId) {
+      logTasteEvent({
+        entity_type: 'download',
+        entity_id: tmdbId,
+        entity_name: title,
+        genres,
+        weight: TASTE_WEIGHTS.TORRENT_DOWNLOAD,
+      });
+    }
+    onClose();
+    router.push(playerRoute as any);
+  }, [showToast, tmdbId, mediaType, poster, title, genres, onClose, router]);
 
   const handleShareAsFile = useCallback(async (url: string, fileName: string) => {
     if (tmdbId) {
@@ -361,6 +393,16 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
                       </View>
                     </View>
 
+                    {/* Primary Stream Torrent Button */}
+                    <TouchableOpacity
+                      activeOpacity={0.88}
+                      style={[styles.streamTorrentBtn, { backgroundColor: colors.primary }]}
+                      onPress={() => handleStreamTorrent(item.url, item.name)}
+                    >
+                      <Ionicons name="play" size={15} color={colors.onPrimary} style={{ marginRight: 6 }} />
+                      <Text style={[styles.streamTorrentText, { color: colors.onPrimary }]}>Stream Torrent</Text>
+                    </TouchableOpacity>
+
                     {/* Action Buttons Row */}
                     <View style={styles.cardActionsRow}>
                       {/* Share .torrent file button */}
@@ -389,14 +431,14 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
                         <Feather name="copy" size={15} color={colors.textSecondary} />
                       </TouchableOpacity>
 
-                      {/* Primary Open Magnet Button */}
+                      {/* Open Magnet Button */}
                       <TouchableOpacity
                         activeOpacity={0.88}
-                        style={[styles.openMagnetBtn, { backgroundColor: colors.primary }]}
+                        style={[styles.openMagnetBtn, { backgroundColor: colors.surfaceContainerHigh, borderColor: colors.border }]}
                         onPress={() => handleOpenMagnet(item.url)}
                       >
-                        <MaterialCommunityIcons name="magnet" size={17} color={colors.onPrimary} style={{ marginRight: 6 }} />
-                        <Text style={[styles.openMagnetText, { color: colors.onPrimary }]}>Magnet</Text>
+                        <MaterialCommunityIcons name="magnet" size={16} color={colors.primary} style={{ marginRight: 6 }} />
+                        <Text style={[styles.openMagnetText, { color: colors.text }]}>Magnet</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -626,6 +668,20 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
   },
+  streamTorrentBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    marginBottom: 8,
+  },
+  streamTorrentText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
   cardActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -667,6 +723,7 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     paddingHorizontal: 12,
     borderRadius: 12,
+    borderWidth: 1,
   },
   openMagnetText: {
     color: '#FFF',
