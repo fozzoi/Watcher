@@ -163,6 +163,7 @@ interface WatchlistHeaderTabsProps {
   activeTab: number;
   animatedTabStyle: any;
   animatedHeaderStyle: any;
+  animatedGradientStyle: any;
   insetsTop: number;
   count: number;
   isSearchOpen: boolean;
@@ -177,6 +178,7 @@ const WatchlistHeaderTabs = React.memo(({
   activeTab,
   animatedTabStyle,
   animatedHeaderStyle,
+  animatedGradientStyle,
   insetsTop,
   count,
   isSearchOpen,
@@ -193,11 +195,20 @@ const WatchlistHeaderTabs = React.memo(({
       style={{ position: 'absolute', top: 0, left: 0, right: 0, paddingTop: insetsTop + 2, zIndex: 100 }}
       pointerEvents="box-none"
     >
-      <LinearGradient
-        colors={isDark ? ['#121212', 'rgba(18, 18, 18, 0.85)', 'transparent'] : [colors.background, 'rgba(226, 231, 236, 0.71)', 'transparent']}
-        style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insetsTop + 80 }}
+      <Animated.View
+        style={[{ position: 'absolute', top: 0, left: 0, right: 0 }, animatedGradientStyle]}
         pointerEvents="none"
-      />
+      >
+        <LinearGradient
+          colors={
+            isDark
+              ? ['#121212', 'rgba(18, 18, 18, 0.94)', 'rgba(18, 18, 18, 0.72)', 'transparent']
+              : [colors.background, colors.background, `${colors.background}B8`, 'transparent']
+          }
+          locations={[0, 0.48, 0.78, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
 
       <Animated.View style={[styles.headerContainer, animatedHeaderStyle]} pointerEvents="box-none">
         <View style={styles.headerTitleRow}>
@@ -301,6 +312,13 @@ const WatchlistFilterDock = React.memo(({
   onToggleGenre,
 }: WatchlistFilterDockProps) => {
   const { colors } = useAppTheme();
+  const scrollRef = useRef<any>(null);
+  const scrollXRef = useRef(0);
+  const scrollByStep = useCallback((direction: -1 | 1) => {
+    const nextX = Math.max(0, scrollXRef.current + direction * 240);
+    scrollRef.current?.scrollTo({ x: nextX, animated: true });
+    scrollXRef.current = nextX;
+  }, []);
   if (activeTab !== 0 && activeTab !== 2) return null;
 
   return (
@@ -313,15 +331,31 @@ const WatchlistFilterDock = React.memo(({
           borderWidth: 1,
           borderColor: colors.border,
         },
+        Platform.OS === 'web' && styles.filterSectionWebRow,
         animatedFilterStyle,
       ]}
       collapsable={false}
     >
+      {Platform.OS === 'web' && (
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => scrollByStep(-1)}
+          accessibilityLabel="Scroll genres left"
+          style={[styles.filterWebArrowBtn, { borderColor: colors.border }]}
+        >
+          <Ionicons name="chevron-back" size={16} color={colors.text} />
+        </TouchableOpacity>
+      )}
       <ScrollView
+        ref={scrollRef}
         horizontal
         showsHorizontalScrollIndicator={false}
-        style={{ marginHorizontal: 12 }}
+        style={Platform.OS === 'web' ? { flex: 1, minWidth: 0, marginHorizontal: 4 } : { marginHorizontal: 12 }}
         contentContainerStyle={styles.filterScrollContent}
+        onScroll={(e) => {
+          scrollXRef.current = e.nativeEvent.contentOffset.x;
+        }}
+        scrollEventThrottle={32}
       >
         <TouchableOpacity
           activeOpacity={0.8}
@@ -438,6 +472,16 @@ const WatchlistFilterDock = React.memo(({
           );
         })}
       </ScrollView>
+      {Platform.OS === 'web' && (
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => scrollByStep(1)}
+          accessibilityLabel="Scroll genres right"
+          style={[styles.filterWebArrowBtn, { borderColor: colors.border }]}
+        >
+          <Ionicons name="chevron-forward" size={16} color={colors.text} />
+        </TouchableOpacity>
+      )}
     </Animated.View>
   );
 });
@@ -470,10 +514,23 @@ const WatchListPage = () => {
 
   const headerTranslateYAnim = useSharedValue(0);
   const headerOpacityAnim = useSharedValue(1);
+  const searchBarAnim = useSharedValue(0);
+
+  useEffect(() => {
+    searchBarAnim.value = withTiming(isSearchOpen ? 1 : 0, { duration: 220 });
+  }, [isSearchOpen, searchBarAnim]);
 
   const animatedHeaderStyle = useAnimatedStyle(() => ({
     opacity: headerOpacityAnim.value,
     transform: [{ translateY: headerTranslateYAnim.value }],
+  }));
+
+  const animatedSearchSpacerStyle = useAnimatedStyle(() => ({
+    height: searchBarAnim.value * 56,
+  }));
+
+  const animatedTopGradientStyle = useAnimatedStyle(() => ({
+    height: insets.top + 132 + searchBarAnim.value * 58,
   }));
 
   const [sortBy, setSortBy] = useState<SortOption>('default');
@@ -1240,7 +1297,10 @@ const WatchListPage = () => {
             </View>
           ) : !syncing && filteredCurrentList.length === 0 ? (
             <ScrollView
-              contentContainerStyle={[styles.emptyContainer, { paddingTop: insets.top + 130, flexGrow: 1 }]}
+              contentContainerStyle={[
+                styles.emptyContainer,
+                { paddingTop: insets.top + (isSearchOpen ? 184 : 130), flexGrow: 1 },
+              ]}
               showsVerticalScrollIndicator={false}
               refreshControl={
                 <RefreshControl
@@ -1302,7 +1362,8 @@ const WatchListPage = () => {
               recycleItems={true}
               estimatedItemSize={CARD_WIDTH * 1.45}
               drawDistance={SCREEN_HEIGHT}
-              contentContainerStyle={[styles.listContent, { paddingTop: insets.top + 115 }]}
+              ListHeaderComponent={<Animated.View style={animatedSearchSpacerStyle} />}
+              contentContainerStyle={[styles.listContent, { paddingTop: insets.top + 116 }]}
               showsVerticalScrollIndicator={false}
               scrollEventThrottle={32}
               onScroll={handleScroll}
@@ -1325,6 +1386,7 @@ const WatchListPage = () => {
         activeTab={activeTab}
         animatedTabStyle={animatedTabStyle}
         animatedHeaderStyle={animatedHeaderStyle}
+        animatedGradientStyle={animatedTopGradientStyle}
         insetsTop={insets.top}
         count={filteredCurrentList.length}
         isSearchOpen={isSearchOpen}
@@ -1964,6 +2026,7 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     backgroundColor: '#1C1C1E',
     height: 44,
+    ...shadows.md,
   },
   searchInput: {
     flex: 1,
@@ -2014,6 +2077,19 @@ const styles = StyleSheet.create({
     marginHorizontal: 16,
     borderRadius: 22,
     ...shadows.lg,
+    justifyContent: 'center',
+  },
+  filterSectionWebRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 6,
+  },
+  filterWebArrowBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
     justifyContent: 'center',
   },
   filterScrollContent: { alignItems: 'center', gap: 6 },

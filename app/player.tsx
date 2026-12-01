@@ -7,7 +7,6 @@ import {
   Platform,
   AppState,
   BackHandler,
-  Linking,
   TouchableOpacity,
   StatusBar as RNStatusBar
 } from 'react-native';
@@ -29,7 +28,6 @@ import {
   getNextProvider,
   INITIAL_PLAYER_STREAM_STATE,
   isHttpErrorStatus,
-  parseSafeTorrentPlayerUrl,
   playerStreamReducer,
   STREAM_LOAD_TIMEOUT_MS,
 } from '../src/utils/playerStream';
@@ -410,59 +408,6 @@ const generateInjectedPostScript = (currentFitMode: VideoFitMode) => `
   true;
 `;
 
-const generateInjectedTorrentScript = (currentFitMode: VideoFitMode) => `
-  (function() {
-    window.__watcherFitMode = '${currentFitMode}';
-
-    document.addEventListener('pointerup', function() {
-      if (window.ReactNativeWebView) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'userTap' }));
-      }
-    }, { passive: true });
-
-    window.__watcherApplyFit = function(mode) {
-      window.__watcherFitMode = mode;
-      document.querySelectorAll('video').forEach(function(video) {
-        video.style.setProperty('object-fit', mode, 'important');
-      });
-    };
-
-    function bindTorrentVideos() {
-      document.querySelectorAll('video').forEach(function(video) {
-        video.style.setProperty('object-fit', window.__watcherFitMode || 'cover', 'important');
-        video.setAttribute('playsinline', '');
-        video.setAttribute('webkit-playsinline', '');
-
-        if (!video.dataset.watcherTorrentBound) {
-          video.dataset.watcherTorrentBound = 'true';
-          video.addEventListener('timeupdate', function() {
-            if (window.ReactNativeWebView && video.duration > 0 && !video.paused) {
-              var now = Date.now();
-              if (!video._lastProgressReport || now - video._lastProgressReport > 2500) {
-                video._lastProgressReport = now;
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'timeupdate',
-                  currentTime: video.currentTime,
-                  duration: video.duration
-                }));
-              }
-            }
-          });
-          video.addEventListener('ended', function() {
-            if (window.ReactNativeWebView) {
-              window.ReactNativeWebView.postMessage(JSON.stringify({ event: 'ended' }));
-            }
-          });
-        }
-      });
-    }
-
-    setInterval(bindTorrentVideos, 800);
-    bindTorrentVideos();
-  })();
-  true;
-`;
-
 export default function Player() {
   const router = useRouter();
   const { colors } = useAppTheme();
@@ -478,11 +423,7 @@ export default function Player() {
     nextSeason: paramNextSeason,
     nextEpisode: paramNextEpisode,
     seasonCounts: paramSeasonCounts,
-    torrentUrl: paramTorrentUrl,
   } = useLocalSearchParams();
-
-  const safeTorrentUrl = parseSafeTorrentPlayerUrl(paramTorrentUrl);
-  const isTorrentMode = Boolean(safeTorrentUrl);
 
   const tmdbId = Number(paramId);
   const hasTmdbId = Number.isFinite(tmdbId) && tmdbId > 0;
@@ -498,7 +439,7 @@ export default function Player() {
     || findAdjacentEpisode(season, episode, seasonCounts, 1);
 
   const [provider, setProvider] = useState<PlayerProvider>('Vidy');
-  const [providerInitialized, setProviderInitialized] = useState(isTorrentMode);
+  const [providerInitialized, setProviderInitialized] = useState(false);
   const [streamState, dispatchStream] = useReducer(playerStreamReducer, INITIAL_PLAYER_STREAM_STATE);
   const [retryTick, setRetryTick] = useState(0);
   const [showNextEpisode, setShowNextEpisode] = useState(false);
@@ -516,22 +457,13 @@ export default function Player() {
   const appState = useRef(AppState.currentState);
   const progressRef = useRef<WatchProgress | null>(null);
   const transitionRef = useRef(0);
-  const sourceKey = isTorrentMode
-    ? (hasTmdbId ? `${mediaType}:${tmdbId}:torrent` : 'torrent:stream')
-    : `${mediaType}:${tmdbId}:${provider.toLowerCase()}`;
+  const sourceKey = `${mediaType}:${tmdbId}:${provider.toLowerCase()}`;
   const latestPositionRef = useRef({ position: 0, duration: 0 });
   const isLeavingRef = useRef(false);
   const nextProvider = getNextProvider(provider);
-  const activeSourceLabel = isTorrentMode ? 'Torrent Stream' : provider;
-  const mediaIdentity = isTorrentMode
-    ? `torrent:${safeTorrentUrl}`
-    : `${mediaType}:${tmdbId}:${season}:${episode}`;
+  const mediaIdentity = `${mediaType}:${tmdbId}:${season}:${episode}`;
 
   useEffect(() => {
-    if (isTorrentMode) {
-      setProviderInitialized(true);
-      return;
-    }
     let isMounted = true;
     const loadPreferredProvider = async () => {
       try {
@@ -548,7 +480,7 @@ export default function Player() {
 
     void loadPreferredProvider();
     return () => { isMounted = false; };
-  }, [isTorrentMode]);
+  }, []);
 
   const controlsPinnedVisible = streamState.loading || Boolean(streamState.error);
   const effectiveControlsVisible = controlsVisible || controlsPinnedVisible;
@@ -716,21 +648,6 @@ export default function Player() {
       latestPositionRef.current = { position: 0, duration: 0 };
       setShowNextEpisode(false);
 
-      if (safeTorrentUrl) {
-        if (hasTmdbId) {
-          try {
-            const preferences = await getPlayerPreferences(sourceKey);
-            if (isMounted && attemptId === nextAttemptIdRef.current && preferences.fitMode) {
-              setFitMode(preferences.fitMode);
-            }
-          } catch {}
-        }
-        if (isMounted && attemptId === nextAttemptIdRef.current) {
-          dispatchStream({ type: 'STREAM_READY', attemptId, url: safeTorrentUrl });
-        }
-        return;
-      }
-
       if (!hasTmdbId) {
         dispatchStream({
           type: 'INIT_FAILED',
@@ -777,7 +694,7 @@ export default function Player() {
     return () => {
       isMounted = false;
     };
-  }, [tmdbId, hasTmdbId, mediaType, season, episode, provider, providerInitialized, sourceKey, mediaIdentity, retryTick, safeTorrentUrl]);
+  }, [tmdbId, hasTmdbId, mediaType, season, episode, provider, providerInitialized, sourceKey, mediaIdentity, retryTick]);
 
   // Timeout fallback so stalled init or WebView navigations never leave the opaque loader stuck forever
   useEffect(() => {
@@ -928,7 +845,7 @@ export default function Player() {
           setSupportMultipleWindows={false}
           scalesPageToFit={false}
           injectedJavaScriptBeforeContentLoaded={injectedPreScript}
-          injectedJavaScript={isTorrentMode ? generateInjectedTorrentScript(fitMode) : generateInjectedPostScript(fitMode)}
+          injectedJavaScript={generateInjectedPostScript(fitMode)}
           onLoad={(event) => {
             if (isLeavingRef.current || event?.nativeEvent?.url === 'about:blank') return;
             dispatchStream({ type: 'LOAD_SUCCESS', attemptId: streamState.attemptId });
@@ -945,25 +862,17 @@ export default function Player() {
               attemptId: streamState.attemptId,
               code,
               domain,
-              message: isTorrentMode
-                ? (description?.trim() || 'Could not load Torrent Stream inside player.')
-                : formatStreamErrorMessage(provider, { kind: 'network', description }),
+              message: formatStreamErrorMessage(provider, { kind: 'network', description }),
             });
           }}
           onHttpError={(event) => {
             if (isLeavingRef.current) return;
-            const { statusCode, description, url } = event?.nativeEvent || {};
+            const { statusCode, description } = event?.nativeEvent || {};
             if (!isHttpErrorStatus(statusCode)) return;
-            // lite.utorrent.com serves its Vue SPA via an S3 404 fallback document on /player
-            if (isTorrentMode && statusCode === 404 && String(url || '').toLowerCase().includes('lite.utorrent.com/player')) {
-              return;
-            }
             dispatchStream({
               type: 'LOAD_ERROR',
               attemptId: streamState.attemptId,
-              message: isTorrentMode
-                ? `Torrent Stream returned HTTP ${statusCode}.`
-                : formatStreamErrorMessage(provider, { kind: 'http', statusCode, description }),
+              message: formatStreamErrorMessage(provider, { kind: 'http', statusCode, description }),
             });
           }}
           onRenderProcessGone={(event) => {
@@ -1042,17 +951,6 @@ export default function Player() {
               return false;
             }
 
-            if (isTorrentMode) {
-              return (
-                url === 'about:blank' ||
-                url.startsWith('data:') ||
-                url.startsWith('blob:') ||
-                url.includes('lite.utorrent.com') ||
-                url.includes('utorrent.com') ||
-                url.includes('bittorrent.com')
-              );
-            }
-
             // Whitelist verified streaming hosts and media CDNs
             return (
               url === 'about:blank' ||
@@ -1091,28 +989,14 @@ export default function Player() {
 
           <View style={styles.hudDivider} />
 
-          {isTorrentMode && safeTorrentUrl ? (
-            <TouchableOpacity
-              style={styles.hudButton}
-              onPress={() => {
-                void Linking.openURL(safeTorrentUrl);
-                resetControlsTimeout();
-              }}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="open-outline" size={14} color="#fff" />
-              <Text style={styles.sourceText}>Browser</Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity
-              style={styles.hudButton}
-              onPress={switchSource}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.sourceText}>{provider}</Text>
-              <Ionicons name="swap-horizontal" size={13} color="rgba(255,255,255,0.7)" />
-            </TouchableOpacity>
-          )}
+          <TouchableOpacity
+            style={styles.hudButton}
+            onPress={switchSource}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.sourceText}>{provider}</Text>
+            <Ionicons name="swap-horizontal" size={13} color="rgba(255,255,255,0.7)" />
+          </TouchableOpacity>
 
           <View style={styles.hudDivider} />
 
@@ -1160,49 +1044,34 @@ export default function Player() {
       {streamState.loading && (
         <View style={styles.loader} onTouchStart={resetControlsTimeout}>
           <LoadingIndicator size="large" />
-          <Text style={styles.loadingText}>Loading {activeSourceLabel}...</Text>
+          <Text style={styles.loadingText}>Loading {provider}...</Text>
         </View>
       )}
 
       {!streamState.loading && streamState.error && (
         <View style={styles.errorOverlay}>
           <Ionicons name="cloud-offline-outline" size={40} color="rgba(255,255,255,0.8)" />
-          <Text style={styles.errorTitle}>Unable to load {activeSourceLabel}</Text>
+          <Text style={styles.errorTitle}>Unable to load {provider}</Text>
           <Text style={styles.errorMessage}>{streamState.error}</Text>
           <View style={styles.errorActions}>
-            {isTorrentMode && safeTorrentUrl ? (
-              <TouchableOpacity
-                style={[styles.errorButton, { backgroundColor: colors.primary }]}
-                onPress={() => { void Linking.openURL(safeTorrentUrl); }}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="Open stream in external browser"
-              >
-                <Ionicons name="open-outline" size={16} color={colors.onPrimary} />
-                <Text style={[styles.errorButtonText, { color: colors.onPrimary }]}>
-                  Open in Browser
-                </Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={[styles.errorButton, { backgroundColor: colors.primary }]}
-                onPress={switchSource}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel={`Switch to ${nextProvider}`}
-              >
-                <Ionicons name="swap-horizontal" size={16} color={colors.onPrimary} />
-                <Text style={[styles.errorButtonText, { color: colors.onPrimary }]}>
-                  Switch to {nextProvider}
-                </Text>
-              </TouchableOpacity>
-            )}
+            <TouchableOpacity
+              style={[styles.errorButton, { backgroundColor: colors.primary }]}
+              onPress={switchSource}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`Switch to ${nextProvider}`}
+            >
+              <Ionicons name="swap-horizontal" size={16} color={colors.onPrimary} />
+              <Text style={[styles.errorButtonText, { color: colors.onPrimary }]}>
+                Switch to {nextProvider}
+              </Text>
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.errorSecondaryButton}
               onPress={retryStream}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel={`Retry ${activeSourceLabel}`}
+              accessibilityLabel={`Retry ${provider}`}
             >
               <Ionicons name="refresh" size={16} color="#fff" />
               <Text style={styles.errorSecondaryButtonText}>Retry</Text>

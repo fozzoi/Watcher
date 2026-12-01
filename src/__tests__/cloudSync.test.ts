@@ -671,4 +671,119 @@ describe('Android cloudSync, database, and progress synchronization', () => {
       popularity: 42.5,
     });
   });
+
+  test('preserves bot roles and rich movie/table/list tiles in synced AI conversations and prefers intact local messages', async () => {
+    mockAsyncStorage.set('cloud_auth_token', 'tok-1');
+    mockAsyncStorage.set('cloud_auth_user', JSON.stringify({ userId: 'u-1', email: 'a@b.c', name: 'A', picture: '' }));
+    mockAsyncStorage.set('cloud_sync_revision_repaired_v1:u-1', 'true');
+    mockAsyncStorage.set('cloud_sync_ai_rich_resync_v1:u-1', 'true');
+
+    const database = require('../database') as typeof import('../database');
+    const chatStorageMod = require('../chatStorage') as typeof import('../chatStorage');
+    const cloudSyncMod = require('../cloudSync') as typeof import('../cloudSync');
+    database.setCloudOnlyMode(true, { watchlist: [], history: [], favoriteArtists: [] });
+
+    mockAxiosPost.mockResolvedValue({ status: 200, data: { status: 'mutated', revision: 8 } });
+
+    const richConvo = {
+      id: 'convo_1',
+      title: 'Best thrillers',
+      updatedAt: 5000,
+      messages: [
+        { id: 'u1', role: 'user', kind: 'text', text: 'Give me thrillers', timestamp: 4900 },
+        {
+          id: 'b1',
+          role: 'bot',
+          kind: 'movies',
+          text: 'Here are two picks:',
+          movies: [
+            {
+              id: 807,
+              media_type: 'movie',
+              title: 'Se7en',
+              poster_path: '/se7en.jpg',
+              release_date: '1995-09-22',
+              vote_average: 8.4,
+              overview: 'Two detectives hunt a killer.',
+              credits: { cast: [{ id: 1, name: 'Bloated array should drop' }] },
+            },
+          ],
+          timestamp: 4950,
+        },
+        {
+          id: 'b2',
+          role: 'bot',
+          kind: 'table',
+          text: '',
+          title: 'Compare',
+          headers: ['Title', 'Rating'],
+          rows: [['Se7en', 8.4]],
+          timestamp: 4980,
+        },
+      ],
+    };
+
+    await chatStorageMod.saveConversation(richConvo);
+    await cloudSyncMod.waitForPendingOutboxWrites();
+    await new Promise(res => setTimeout(res, 15));
+
+    const aiPostCall = mockAxiosPost.mock.calls.find(
+      (call: any[]) => call[1]?.mutation?.type === 'aiChatData' && Array.isArray(call[1]?.mutation?.value?.conversations),
+    );
+    expect(aiPostCall).toBeDefined();
+    const sentMsgs = aiPostCall?.[1]?.mutation?.value?.conversations?.[0]?.messages;
+    expect(sentMsgs).toHaveLength(3);
+    expect(sentMsgs[0].role).toBe('user');
+    expect(sentMsgs[1].role).toBe('bot');
+    expect(sentMsgs[1].kind).toBe('movies');
+    expect(sentMsgs[1].movies[0]).toMatchObject({ id: 807, title: 'Se7en', poster_path: '/se7en.jpg' });
+    expect(sentMsgs[1].movies[0].credits).toBeUndefined();
+    expect(sentMsgs[2].role).toBe('bot');
+    expect(sentMsgs[2].kind).toBe('table');
+    expect(sentMsgs[2].headers).toEqual(['Title', 'Rating']);
+
+    // Cloud returns a stripped legacy copy at the same updatedAt; local intact bot+movies must survive and queue repair
+    mockAxiosPost.mockClear();
+    mockAsyncStorage.set('cloud_sync_revision', '8');
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        status: 'delta',
+        revision: 9,
+        changes: [
+          {
+            revision: 9,
+            action: 'set',
+            type: 'aiChatData',
+            value: {
+              conversations: [
+                {
+                  id: 'convo_1',
+                  title: 'Best thrillers',
+                  updatedAt: 5000,
+                  messages: [
+                    { id: 'u1', role: 'user', text: 'Give me thrillers', timestamp: 4900 },
+                    { id: 'b1', role: 'user', text: 'Here are two picks:', timestamp: 4950 },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    await cloudSyncMod.pollCloudChanges();
+    await cloudSyncMod.waitForPendingOutboxWrites();
+    await new Promise(res => setTimeout(res, 20));
+
+    const localAfter = await chatStorageMod.listConversations();
+    expect(localAfter[0].messages[1].role).toBe('bot');
+    expect(localAfter[0].messages[1].kind).toBe('movies');
+    expect(localAfter[0].messages[1].movies[0].title).toBe('Se7en');
+
+    const repairCall = mockAxiosPost.mock.calls.find(
+      (call: any[]) => call[1]?.mutation?.type === 'aiChatData' && call[1]?.mutation?.value?.conversations?.[0]?.messages?.[1]?.role === 'bot',
+    );
+    expect(repairCall).toBeDefined();
+  });
 });

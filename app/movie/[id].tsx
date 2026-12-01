@@ -34,6 +34,7 @@ import {
   getGeminiMoviesSimilarTo,
   GLOBAL_CONFIG,
   getCollectionDetails,
+  buildMergedCrewList,
   isAbortError,
 } from '../../src/tmdb';
 import { getProgress, isEpisodeCompleted } from '../../src/utils/progress';
@@ -159,37 +160,45 @@ const MemoizedSimilarCard = React.memo(({ item, cardWidth, isAmbientActive, onPr
   );
 });
 
-const MemoizedDirectorCard = React.memo(({ item, mediaType, isAmbientActive, onPress }: any) => {
-  const { colors, isDark } = useAppTheme();
-  const profileUrl = item.profile_path
-    ? getImageUrl(item.profile_path, 'w185')
-    : 'https://via.placeholder.com/150';
+const MemoizedCrewCard = React.memo(({ item, isAmbientActive, onPress }: any) => {
+  const { colors } = useAppTheme();
+  const profileUrl = item.profile_path ? getImageUrl(item.profile_path, 'w185') : null;
+  const roleLabel = item.job || (Array.isArray(item.roles) ? item.roles.slice(0, 3).join(', ') : item.role) || 'Crew';
   return (
     <TouchableOpacity
-      activeOpacity={0.92}
-      style={[
-        styles.directorCard,
-        { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer },
-        isAmbientActive ? { elevation: 0, shadowOpacity: 0 } : null,
-      ]}
+      activeOpacity={0.88}
+      style={styles.crewCard}
       onPress={() => onPress(item.id, item)}
     >
-      <Image
-        source={{ uri: profileUrl }}
-        style={[styles.directorImg, { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainerHigh }]}
-        contentFit="cover"
-        cachePolicy="disk"
-        priority="low"
-        recyclingKey={profileUrl}
-      />
-      <View style={{ maxWidth: 140 }}>
-        <Text style={[styles.directorName, { color: isAmbientActive ? '#FFFFFF' : colors.text }]} numberOfLines={1}>
-          {item.name}
-        </Text>
-        <Text style={[styles.directorRole, { color: isAmbientActive ? 'rgba(255, 255, 255, 0.70)' : colors.textSecondary }]} numberOfLines={1}>
-          {item.role || (mediaType === 'tv' ? 'Creator' : 'Director')}
-        </Text>
-      </View>
+      {profileUrl ? (
+        <Image
+          source={{ uri: profileUrl }}
+          style={[
+            styles.crewImg,
+            { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer },
+          ]}
+          contentFit="cover"
+          cachePolicy="disk"
+          priority="low"
+          recyclingKey={profileUrl}
+        />
+      ) : (
+        <View
+          style={[
+            styles.crewImg,
+            styles.crewFallback,
+            { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer },
+          ]}
+        >
+          <Ionicons name="person" size={28} color={isAmbientActive ? 'rgba(255,255,255,0.45)' : colors.textSecondary} />
+        </View>
+      )}
+      <Text style={[styles.crewName, { color: isAmbientActive ? '#FFFFFF' : colors.text }]} numberOfLines={2}>
+        {item.name}
+      </Text>
+      <Text style={[styles.crewRole, { color: isAmbientActive ? 'rgba(255, 255, 255, 0.65)' : colors.textSecondary }]} numberOfLines={2}>
+        {roleLabel}
+      </Text>
     </TouchableOpacity>
   );
 });
@@ -1273,6 +1282,7 @@ export default function DetailPage() {
   // Group all secondary metadata into a single atomic extras state (movie remains immutable)
   const [extras, setExtras] = useState<{
     directors: any[];
+    crew: any[];
     cast: any[];
     images: any[];
     posters: any[];
@@ -1280,6 +1290,7 @@ export default function DetailPage() {
     similarMovies: any[];
   }>({
     directors: [],
+    crew: [],
     cast: [],
     images: Array.isArray(movie?.images) ? movie.images : [],
     posters: Array.isArray(movie?.posters) ? movie.posters : [],
@@ -1296,6 +1307,7 @@ export default function DetailPage() {
 
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
   const [castLimit, setCastLimit] = useState(15);
+  const [crewLimit, setCrewLimit] = useState(15);
   const [episodes, setEpisodes] = useState<TMDBEpisode[]>([]);
   const [episodesLimit, setEpisodesLimit] = useState(INITIAL_EPISODES_LIMIT);
   const [loadingEpisodes, setLoadingEpisodes] = useState(false);
@@ -1309,6 +1321,7 @@ export default function DetailPage() {
   // Derived metadata (prevents redundant state duplication & extra render cycles)
   const genres: { id: number; name: string }[] = movie?.genres || [];
   const directors = extras.directors;
+  const crew = extras.crew;
   const cast = extras.cast;
   const collectionData = extras.collectionData;
   const similarMovies = extras.similarMovies;
@@ -1387,6 +1400,7 @@ export default function DetailPage() {
     setDetailsError(null);
     setExtras({
       directors: [],
+      crew: [],
       cast: [],
       images: [],
       posters: [],
@@ -1569,12 +1583,21 @@ export default function DetailPage() {
       if (fullData?.director) {
         addDirector(fullData.director, defaultRole);
       }
-      const crew = fullData?.crew || fullData?.credits?.crew || [];
+      const rawCrew = fullData?.crew || fullData?.credits?.crew || [];
       const creators = fullData?.created_by || [];
-      const dirFromCrew = crew.filter(
+      const dirFromCrew = rawCrew.filter(
         (p: any) => p.job === 'Director' || p.department === 'Directing'
       );
       [...creators, ...dirFromCrew].forEach((person: any) => addDirector(person, defaultRole));
+
+      const mergedCrew = Array.isArray(fullData?.crew) && fullData.crew.length > 0 && fullData.crew[0]?.roles
+        ? fullData.crew
+        : buildMergedCrewList(
+            fullData?.cast || [],
+            creators,
+            rawCrew.length > 0 ? rawCrew : mergedDirectors,
+          );
+      setCrewLimit(15);
 
       let extraImages = (Array.isArray(fullData?.images) && fullData.images.length > 0)
         ? fullData.images
@@ -1601,6 +1624,7 @@ export default function DetailPage() {
       setExtras((prev) => ({
         ...prev,
         directors: mergedDirectors,
+        crew: mergedCrew,
         cast: fullData?.cast || [],
         images: extraImages.length > 0 ? extraImages : prev.images,
         posters: extraPosters.length > 0 ? extraPosters : prev.posters,
@@ -2061,51 +2085,9 @@ export default function DetailPage() {
             isAmbientActive={isAmbientActive}
           />
 
-          {/* TIER 1: Directors & Cast (Mounts first, immediately below overview) */}
+          {/* TIER 1: Cast & Crew (Mounts first, immediately below overview) */}
           {renderStage >= 1 && (
             <>
-              {/* Directors with In-Page Skeleton Placeholder */}
-              {(!extrasLoaded || directors.length > 0) ? (
-              <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: isAmbientActive ? '#FFFFFF' : colors.text }]}>
-                  {movie.media_type === 'tv' ? 'Created by' : 'Directed by'}
-                </Text>
-                {!extrasLoaded ? (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.fullBleedRail} contentContainerStyle={[styles.fullBleedRailContent, { gap: 10 }]}>
-                    {[1, 2, 3].map((i) => (
-                      <View key={i} style={[styles.directorCard, { paddingRight: 16 }]}>
-                        <ShimmerBlock width={38} height={38} borderRadius={19} />
-                        <View style={{ gap: 4 }}>
-                          <ShimmerBlock width={60} height={12} />
-                          <ShimmerBlock width={40} height={10} />
-                        </View>
-                      </View>
-                    ))}
-                  </ScrollView>
-                ) : (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={styles.fullBleedRail}
-                    contentContainerStyle={[styles.fullBleedRailContent, { gap: 10 }]}
-                  >
-                    {directors.map((director: any) => (
-                      <MemoizedDirectorCard
-                        key={director.id}
-                        item={director}
-                        mediaType={movie?.media_type}
-                        isAmbientActive={isAmbientActive}
-                        onPress={(personId: number, person?: any) => {
-                          warmPaletteForMedia(person);
-                          router.push(`/cast/${personId}`);
-                        }}
-                      />
-                    ))}
-                  </ScrollView>
-                )}
-              </View>
-              ) : null}
-
               {/* Cast with In-Page Skeleton Placeholder */}
               {(!extrasLoaded || cast.length > 0) ? (
               <View style={styles.section}>
@@ -2166,6 +2148,79 @@ export default function DetailPage() {
                         <Ionicons name="chevron-forward-circle" size={26} color={isAmbientActive ? '#FFFFFF' : colors.primary} />
                         <Text style={[styles.castLoadMoreText, { color: isAmbientActive ? '#FFFFFF' : colors.text }]}>
                           +{Math.min(15, cast.length - castLimit)} More
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </ScrollView>
+                )}
+              </View>
+              ) : null}
+
+              {/* Crew with In-Page Skeleton Placeholder */}
+              {(!extrasLoaded || crew.length > 0) ? (
+              <View style={styles.section}>
+                <View style={[styles.crewDivider, { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.10)' : colors.divider }]} />
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                  <Text style={[styles.sectionTitle, { marginBottom: 0, color: isAmbientActive ? '#FFFFFF' : colors.text }]}>
+                    Crew
+                  </Text>
+                  {crew.length > 15 ? (
+                    <TouchableOpacity
+                      activeOpacity={0.7}
+                      onPress={() => setCrewLimit((prev) => (prev >= crew.length ? 15 : crew.length))}
+                      style={{ paddingHorizontal: 8, paddingVertical: 4 }}
+                    >
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: isAmbientActive ? '#FFFFFF' : colors.primary }}>
+                        {crewLimit >= crew.length ? 'Show Less' : `Show All (${crew.length})`}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+                {!extrasLoaded ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.fullBleedRail} contentContainerStyle={[styles.fullBleedRailContent, { gap: 14 }]}>
+                    {[1, 2, 3, 4].map((i) => (
+                      <View key={i} style={styles.crewCard}>
+                        <ShimmerBlock width={78} height={78} borderRadius={39} />
+                        <ShimmerBlock width={68} height={12} style={{ marginTop: 8 }} borderRadius={4} />
+                        <ShimmerBlock width={54} height={10} style={{ marginTop: 4 }} borderRadius={4} />
+                      </View>
+                    ))}
+                  </ScrollView>
+                ) : (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.fullBleedRail}
+                    contentContainerStyle={[styles.fullBleedRailContent, { gap: 14 }]}
+                  >
+                    {crew.slice(0, crewLimit).map((crewMember: any) => (
+                      <MemoizedCrewCard
+                        key={crewMember.id}
+                        item={crewMember}
+                        isAmbientActive={isAmbientActive}
+                        onPress={(personId: number, person?: any) => {
+                          warmPaletteForMedia(person);
+                          router.push(`/cast/${personId}`);
+                        }}
+                      />
+                    ))}
+                    {crew.length > crewLimit && (
+                      <TouchableOpacity
+                        activeOpacity={0.8}
+                        style={styles.crewCard}
+                        onPress={() => setCrewLimit((prev) => Math.min(prev + 15, crew.length))}
+                      >
+                        <View
+                          style={[
+                            styles.crewImg,
+                            styles.crewFallback,
+                            { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer },
+                          ]}
+                        >
+                          <Ionicons name="chevron-forward-circle" size={26} color={isAmbientActive ? '#FFFFFF' : colors.primary} />
+                        </View>
+                        <Text style={[styles.crewName, { color: isAmbientActive ? '#FFFFFF' : colors.text }]}>
+                          +{Math.min(15, crew.length - crewLimit)} More
                         </Text>
                       </TouchableOpacity>
                     )}
@@ -2662,20 +2717,40 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  directorCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: C.surface,
-    borderRadius: 100,
-    paddingRight: 16,
-    paddingLeft: 4,
-    paddingVertical: 4,
-    marginRight: 10,
+  crewDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginBottom: 18,
   },
-  directorImg: { width: 38, height: 38, borderRadius: 19, backgroundColor: C.surface2 },
-  directorName: { color: C.white, fontSize: 13, fontWeight: '700' },
-  directorRole: { color: C.muted, fontSize: 11, fontWeight: '500' },
+  crewCard: {
+    width: 96,
+    alignItems: 'center',
+  },
+  crewImg: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    backgroundColor: C.surface2,
+    marginBottom: 8,
+  },
+  crewFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  crewName: {
+    color: C.white,
+    fontSize: 12.5,
+    fontWeight: '700',
+    textAlign: 'center',
+    lineHeight: 16,
+  },
+  crewRole: {
+    color: C.muted,
+    fontSize: 11,
+    fontWeight: '400',
+    textAlign: 'center',
+    lineHeight: 14.5,
+    marginTop: 2,
+  },
   castImg: { borderRadius: 12, backgroundColor: C.surface2, marginBottom: 6 },
   castName: { color: C.white, fontSize: 12, fontWeight: '600' },
   castCharacter: { color: C.muted, fontSize: 10.5, fontWeight: '400', marginTop: 1 },

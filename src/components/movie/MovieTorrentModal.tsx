@@ -20,13 +20,12 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { searchTorrents, TorrentResult } from '../../Scraper';
 import { getImageUrl } from '../../tmdb';
 import { logTasteEvent, TASTE_WEIGHTS } from '../../services/tasteProfile';
 import { useAppTheme, shadows, getActiveGlowShadow, palette } from '../../theme';
-import { buildInAppTorrentPlayerRoute, enrichMagnetWithTrackers } from '../../utils/torrentStream';
+import { enrichMagnetWithTrackers } from '../../utils/torrentStream';
 import { LoadingIndicator } from '../shared/LoadingIndicator';
 
 interface MovieTorrentModalProps {
@@ -75,7 +74,6 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
   poster,
   genres,
 }) => {
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
 
@@ -143,9 +141,13 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
     return results.filter((item) => getQualityInfo(item.name).id === qualityFilter);
   }, [results, qualityFilter]);
 
-  const secondaryPillBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
-  const cardSurface = isDark ? colors.surfaceContainerHigh : colors.surface;
-  const searchSurface = isDark ? colors.surfaceContainerHigh : colors.surfaceContainerLow;
+  // Keep surface colors opaque so Android never bleeds elevation shadows through translucent pills.
+  const modalSurface = isDark ? '#141418' : colors.surfaceContainer;
+  const cardSurface = isDark ? '#1C1C22' : '#FFFFFF';
+  const cardBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.08)';
+  const pillSurface = isDark ? '#26262E' : '#EFF1F5';
+  const searchSurface = isDark ? '#202027' : '#F2F4F8';
+  const badgeSurface = isDark ? '#25252D' : '#F1F3F6';
 
   const handleOpenMagnet = useCallback(async (magnetUrl: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -180,32 +182,6 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
     setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1600);
     showToast('Magnet link copied to clipboard!');
   }, [showToast]);
-
-  const handleStreamTorrent = useCallback((magnetUrl: string, fileName: string) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const playerRoute = buildInAppTorrentPlayerRoute({
-      magnetUrl,
-      name: fileName,
-      tmdbId,
-      mediaType,
-      poster,
-    });
-    if (!playerRoute) {
-      showToast('Streaming is only available for magnet links.');
-      return;
-    }
-    if (tmdbId) {
-      logTasteEvent({
-        entity_type: 'download',
-        entity_id: tmdbId,
-        entity_name: title,
-        genres,
-        weight: TASTE_WEIGHTS.TORRENT_DOWNLOAD,
-      });
-    }
-    onClose();
-    router.push(playerRoute as any);
-  }, [showToast, tmdbId, mediaType, poster, title, genres, onClose, router]);
 
   const handleShareAsFile = useCallback(async (url: string, fileName: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -272,7 +248,7 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
       <View style={styles.modalOverlay}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
 
-        <View style={[styles.modalContainer, { backgroundColor: colors.surfaceContainer }]}>
+        <View style={[styles.modalContainer, { backgroundColor: modalSurface }]}>
           {/* Grab Handle */}
           <View style={styles.handleRow}>
             <View
@@ -289,19 +265,19 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
               {posterUrl ? (
                 <Image
                   source={{ uri: posterUrl }}
-                  style={[styles.headerPoster, { backgroundColor: colors.surfaceContainerHigh }]}
+                  style={[styles.headerPoster, { backgroundColor: searchSurface }]}
                   contentFit="cover"
                   cachePolicy="memory-disk"
                 />
               ) : (
                 <View style={[styles.headerIconWrapper, { backgroundColor: colors.badgeBg }]}>
-                  <MaterialCommunityIcons name="play-network-outline" size={22} color={colors.primary} />
+                  <Ionicons name="magnet-outline" size={22} color={colors.primary} />
                 </View>
               )}
 
               <View style={{ flex: 1 }}>
                 <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
-                  Stream &amp; Torrents
+                  Torrents
                 </Text>
                 <View style={styles.subtitleRow}>
                   <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={1}>
@@ -381,8 +357,11 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
                       }}
                       style={[
                         styles.filterChip,
-                        { backgroundColor: active ? colors.primary : searchSurface },
-                        active ? getActiveGlowShadow(colors.primary) : shadows.sm,
+                        {
+                          backgroundColor: active ? colors.primary : pillSurface,
+                          borderColor: active ? colors.primary : cardBorder,
+                        },
+                        active ? getActiveGlowShadow(colors.primary) : null,
                       ]}
                     >
                       <Text
@@ -487,22 +466,22 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
                 const isCopied = copiedKey === itemKey;
 
                 return (
-                  <View style={[styles.card, { backgroundColor: cardSurface }]}>
-                    {/* Top Row: Quality, Indexer & Size */}
+                  <View style={[styles.card, { backgroundColor: cardSurface, borderColor: cardBorder }]}>
+                    {/* Top Row: Quality, Size & Indexer */}
                     <View style={styles.cardHeader}>
                       <View style={styles.cardHeaderLeft}>
                         <View style={[styles.qualityBadge, { backgroundColor: quality.bg }]}>
                           <Text style={[styles.qualityText, { color: quality.color }]}>{quality.label}</Text>
                         </View>
 
-                        <View style={[styles.metaChip, { backgroundColor: secondaryPillBg }]}>
+                        <View style={[styles.metaChip, { backgroundColor: badgeSurface }]}>
                           <MaterialCommunityIcons name="harddisk" size={12} color={colors.textSecondary} />
                           <Text style={[styles.metaChipText, { color: colors.text }]}>{item.size}</Text>
                         </View>
                       </View>
 
                       {item.source ? (
-                        <View style={[styles.metaChip, { backgroundColor: secondaryPillBg }]}>
+                        <View style={[styles.metaChip, { backgroundColor: badgeSurface }]}>
                           <Text style={[styles.sourceText, { color: colors.textSecondary }]}>{item.source}</Text>
                         </View>
                       ) : null}
@@ -525,27 +504,32 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
                       </Text>
                     </View>
 
-                    {/* Primary Stream CTA */}
-                    <TouchableOpacity
-                      activeOpacity={0.88}
-                      style={[
-                        styles.streamTorrentBtn,
-                        { backgroundColor: colors.primary },
-                        getActiveGlowShadow(colors.primary),
-                      ]}
-                      onPress={() => handleStreamTorrent(item.url, item.name)}
-                    >
-                      <Ionicons name="play" size={16} color={colors.onPrimary} style={{ marginRight: 7 }} />
-                      <Text style={[styles.streamTorrentText, { color: colors.onPrimary }]}>
-                        Stream in Fullscreen
-                      </Text>
-                    </TouchableOpacity>
-
-                    {/* Secondary Actions */}
+                    {/* Actions */}
                     <View style={styles.cardActionsRow}>
                       <TouchableOpacity
+                        activeOpacity={0.86}
+                        style={[
+                          styles.primaryActionBtn,
+                          { backgroundColor: colors.primary },
+                          getActiveGlowShadow(colors.primary),
+                        ]}
+                        onPress={() => handleOpenMagnet(item.url)}
+                      >
+                        <MaterialCommunityIcons
+                          name="magnet"
+                          size={15}
+                          color={colors.onPrimary}
+                          style={{ marginRight: 6 }}
+                        />
+                        <Text style={[styles.primaryActionText, { color: colors.onPrimary }]}>Magnet</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
                         activeOpacity={0.82}
-                        style={[styles.secondaryActionBtn, { backgroundColor: secondaryPillBg }]}
+                        style={[
+                          styles.secondaryActionBtn,
+                          { backgroundColor: pillSurface, borderColor: cardBorder },
+                        ]}
                         onPress={() => handleShareAsFile(item.url, item.name)}
                         disabled={isDownloadingThis}
                       >
@@ -561,24 +545,11 @@ const MovieTorrentModal: React.FC<MovieTorrentModalProps> = ({
 
                       <TouchableOpacity
                         activeOpacity={0.82}
-                        style={[styles.secondaryActionBtn, { backgroundColor: secondaryPillBg }]}
-                        onPress={() => handleOpenMagnet(item.url)}
-                      >
-                        <MaterialCommunityIcons
-                          name="magnet"
-                          size={15}
-                          color={colors.primary}
-                          style={{ marginRight: 6 }}
-                        />
-                        <Text style={[styles.secondaryActionText, { color: colors.text }]}>Magnet</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        activeOpacity={0.82}
                         style={[
                           styles.copyMagnetBtn,
                           {
-                            backgroundColor: isCopied ? 'rgba(48, 209, 88, 0.16)' : secondaryPillBg,
+                            backgroundColor: isCopied ? (isDark ? '#1A3323' : '#DFF5E5') : pillSurface,
+                            borderColor: isCopied ? palette.green : cardBorder,
                           },
                         ]}
                         onPress={() => handleCopyMagnet(item.url, itemKey)}
@@ -715,9 +686,10 @@ const styles = StyleSheet.create({
     paddingBottom: 2,
   },
   filterChip: {
-    paddingHorizontal: 13,
+    paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 999,
+    borderWidth: 1,
   },
   filterChipText: {
     fontSize: 12,
@@ -790,9 +762,9 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   card: {
-    borderRadius: 20,
+    borderRadius: 18,
     padding: 15,
-    ...shadows.md,
+    borderWidth: 1,
   },
   cardHeader: {
     flexDirection: 'row',
@@ -863,44 +835,45 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  streamTorrentBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    height: 44,
-    borderRadius: 14,
-    marginBottom: 8,
-  },
-  streamTorrentText: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    letterSpacing: -0.1,
-  },
   cardActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  secondaryActionBtn: {
-    flex: 1,
-    height: 38,
+  primaryActionBtn: {
+    flex: 1.2,
+    height: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
-    paddingHorizontal: 10,
-    ...shadows.sm,
+    paddingHorizontal: 12,
   },
-  secondaryActionText: {
-    fontSize: 12,
-    fontWeight: '600',
+  primaryActionText: {
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: -0.1,
   },
-  copyMagnetBtn: {
-    width: 40,
-    height: 38,
+  secondaryActionBtn: {
+    flex: 1,
+    height: 40,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
-    ...shadows.sm,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+  },
+  secondaryActionText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  copyMagnetBtn: {
+    width: 42,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
   },
 });

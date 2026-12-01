@@ -715,4 +715,40 @@ describe('TMDB caching, priority queue, and error handling', () => {
       tmdb.getGeminiMoviesSimilarTo('Suits', 'tv', 37680, { throwOnError: true }),
     ).rejects.toThrow('timeout');
   });
+
+  test('buildMergedCrewList deduplicates multi-role crew and merges cast overlap as Actor', () => {
+    const tmdb = require('../tmdb') as typeof import('../tmdb');
+
+    const crew = tmdb.buildMergedCrewList(
+      [{ id: 380, name: 'Robert De Niro', profile_path: '/deniro.jpg', character: 'Jack Byrnes' }],
+      [],
+      [
+        { id: 100, name: 'John Hamburg', profile_path: '/john.jpg', job: 'Writer' },
+        { id: 100, name: 'John Hamburg', profile_path: '/john.jpg', job: 'Producer' },
+        { id: 100, name: 'John Hamburg', profile_path: '/john.jpg', job: 'Director' },
+        { id: 200, name: 'Jay Roach', profile_path: '/jay.jpg', job: 'Producer' },
+        { id: 380, name: 'Robert De Niro', profile_path: '/deniro.jpg', job: 'Producer' },
+      ],
+    );
+
+    expect(crew.map((member) => member.id)).toEqual([100, 380, 200]);
+    expect(crew[0]).toMatchObject({
+      id: 100,
+      name: 'John Hamburg',
+      job: 'Director, Producer, Writer',
+      roles: ['Director', 'Producer', 'Writer'],
+    });
+    expect(crew[1]).toMatchObject({
+      id: 380,
+      name: 'Robert De Niro',
+      job: 'Actor, Producer',
+      roles: ['Actor', 'Producer'],
+    });
+    expect(crew[2]).toMatchObject({
+      id: 200,
+      name: 'Jay Roach',
+      job: 'Producer',
+      roles: ['Producer'],
+    });
+  });
 });

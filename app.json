@@ -14,6 +14,7 @@
       "backgroundColor": "#000000",
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-adaptive-icon.png",
+        "monochromeImage": "./assets/android-monochrome-icon.png",
         "backgroundColor": "#D91C24"
       },
       "package": "com.thewatcher.dev",
@@ -80,7 +81,7 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/icon.png",
+          "icon": "./assets/notification-icon.png",
           "color": "#ffffff",
           "defaultChannel": "watcher-releases-v2"
         }

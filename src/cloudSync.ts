@@ -15,6 +15,10 @@ import {
   MEMORY_KEY,
   AI_NAME_KEY,
   compactVibeItems,
+  conversationRichnessScore,
+  mergeAiConversationLists,
+  messageHasRichPayload,
+  sanitizeAiConversationsForSync,
   setOnAiChatChangedListener,
 } from './chatStorage';
 import { GLOBAL_CONFIG, setGlobalConfig } from './tmdb';
@@ -158,20 +162,7 @@ function mergeAiChatPatches(prev: any, next: any) {
   const result: Record<string, any> = { ...prevObj };
 
   if (Array.isArray(nextObj.conversations)) {
-    const byId = new Map<string, any>();
-    for (const c of Array.isArray(prevObj.conversations) ? prevObj.conversations : []) {
-      if (c?.id) byId.set(c.id, c);
-    }
-    for (const c of nextObj.conversations) {
-      if (!c?.id) continue;
-      const existing = byId.get(c.id);
-      if (!existing || Number(c.updatedAt || 0) >= Number(existing.updatedAt || 0)) {
-        byId.set(c.id, c);
-      }
-    }
-    result.conversations = Array.from(byId.values()).sort(
-      (a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0),
-    );
+    result.conversations = mergeAiConversationLists(prevObj.conversations || [], nextObj.conversations).merged;
   }
   if (typeof nextObj.userMemory === 'string') result.userMemory = nextObj.userMemory;
   if (typeof nextObj.aiName === 'string') result.aiName = nextObj.aiName;
@@ -184,23 +175,11 @@ function mergeAiChatPatches(prev: any, next: any) {
   return result;
 }
 
-function sanitizeAiChatForSync(chatData: any) {
+export function sanitizeAiChatForSync(chatData: any) {
   if (!chatData || typeof chatData !== 'object') return undefined;
   const out: Record<string, any> = {};
   if (Array.isArray(chatData.conversations)) {
-    out.conversations = chatData.conversations.slice(0, 60).map((c: any) => ({
-      id: String(c.id || '').slice(0, 64),
-      title: String(c.title || '').slice(0, 100),
-      updatedAt: typeof c.updatedAt === 'number' ? c.updatedAt : Date.now(),
-      messages: Array.isArray(c.messages)
-        ? c.messages.slice(-120).map((m: any) => ({
-            id: m.id,
-            role: m.role === 'assistant' || m.role === 'model' ? 'assistant' : 'user',
-            text: String(m.text || '').slice(0, 4000),
-            timestamp: m.timestamp || Date.now(),
-          }))
-        : [],
-    }));
+    out.conversations = sanitizeAiConversationsForSync(chatData.conversations);
   }
   if (typeof chatData.userMemory === 'string') {
     out.userMemory = chatData.userMemory.slice(0, 8000);
@@ -215,7 +194,26 @@ function sanitizeAiChatForSync(chatData: any) {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-async function applyIncomingAiChatData(incoming: any, { resetIfNull = false } = {}) {
+const queuedAiRepairSignatures = new Set<string>();
+
+function queueAiRepairIfNeeded(repairedConversations: any[]) {
+  if (!Array.isArray(repairedConversations) || repairedConversations.length === 0) return;
+  if (applyingRemoteChanges || cloudMutationQueuePaused) return;
+  const unsent = repairedConversations.filter((c) => {
+    const sig = `${c.id}:${Number(c.updatedAt || 0)}:${conversationRichnessScore(c)}`;
+    if (queuedAiRepairSignatures.has(sig)) return false;
+    queuedAiRepairSignatures.add(sig);
+    return true;
+  });
+  if (unsent.length > 0) {
+    queueCloudValue('aiChatData', { conversations: unsent });
+  }
+}
+
+async function applyIncomingAiChatData(
+  incoming: any,
+  { resetIfNull = false } = {},
+): Promise<{ repairedConversations: any[] }> {
   if (incoming === null) {
     if (resetIfNull) {
       await AsyncStorage.setItem(CONVOS_KEY, JSON.stringify([]));
@@ -225,27 +223,16 @@ async function applyIncomingAiChatData(incoming: any, { resetIfNull = false } = 
       await AsyncStorage.setItem(DETAIL_VIBES_KEY, JSON.stringify({}));
       DeviceEventEmitter.emit('watcher_ai_chat_synced', { reset: true });
     }
-    return;
+    return { repairedConversations: [] };
   }
-  if (!incoming || typeof incoming !== 'object') return;
+  if (!incoming || typeof incoming !== 'object') return { repairedConversations: [] };
 
+  let repairedConversations: any[] = [];
   if (Array.isArray(incoming.conversations)) {
     const localConvos = await readJsonStorage<any[]>(CONVOS_KEY, []);
-    const byId = new Map<string, any>();
-    for (const c of Array.isArray(localConvos) ? localConvos : []) {
-      if (c?.id) byId.set(c.id, c);
-    }
-    for (const c of incoming.conversations) {
-      if (!c?.id) continue;
-      const prev = byId.get(c.id);
-      if (!prev || Number(c.updatedAt || 0) >= Number(prev.updatedAt || 0)) {
-        byId.set(c.id, c);
-      }
-    }
-    const mergedConvos = Array.from(byId.values()).sort(
-      (a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0),
-    );
-    await AsyncStorage.setItem(CONVOS_KEY, JSON.stringify(mergedConvos));
+    const { merged, repaired } = mergeAiConversationLists(localConvos, incoming.conversations);
+    repairedConversations = repaired;
+    await AsyncStorage.setItem(CONVOS_KEY, JSON.stringify(merged));
   }
   if (typeof incoming.userMemory === 'string') {
     await AsyncStorage.setItem(MEMORY_KEY, incoming.userMemory);
@@ -272,6 +259,7 @@ async function applyIncomingAiChatData(incoming: any, { resetIfNull = false } = 
     await AsyncStorage.setItem(DETAIL_VIBES_KEY, JSON.stringify(mergedVibes));
   }
   DeviceEventEmitter.emit('watcher_ai_chat_synced', incoming);
+  return { repairedConversations };
 }
 
 let applyingRemoteChanges = false;
@@ -307,6 +295,7 @@ const outboxKey = (userId: string) => `cloud_sync_outbox_v1:${userId}`;
 const outboxWarningKey = (userId: string) => `cloud_sync_outbox_warning_v1:${userId}`;
 const snapshotCacheKey = (userId: string) => `cloud_library_snapshot_v1:${userId}`;
 const revisionRepairKey = (userId: string) => `cloud_sync_revision_repaired_v1:${userId}`;
+const aiRichResyncKey = (userId: string) => `cloud_sync_ai_rich_resync_v1:${userId}`;
 const MAX_OUTBOX_OPERATIONS = 5000;
 const MAX_OUTBOX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 // Keep a lightweight revision/delta check running while the app is active.
@@ -939,7 +928,8 @@ async function applyCloudLibrary(library: any, revision: number) {
     DeviceEventEmitter.emit('watcher_watch_progress_changed', {});
   }
   await AsyncStorage.setItem('savedCollections', JSON.stringify(Array.isArray(library?.savedCollections) ? library.savedCollections : []));
-  await applyIncomingAiChatData(library?.aiChatData, { resetIfNull: true });
+  const aiRes = await applyIncomingAiChatData(library?.aiChatData, { resetIfNull: true });
+  queueAiRepairIfNeeded(aiRes.repairedConversations);
   await AsyncStorage.setItem('cloud_sync_revision', String(revision));
   await writeSnapshotCache(library);
 }
@@ -951,6 +941,32 @@ export async function prepareCloudSessionOnStartup(): Promise<void> {
   if (cachedLibrary) {
     setCloudOnlyMode(true, cachedLibrary);
     await applyNsfwPreference(cachedLibrary.preferences?.nsfwFilterEnabled);
+  }
+}
+
+async function repairIntactLocalAiChatsOnce(userId: string) {
+  const resyncKey = aiRichResyncKey(userId);
+  if (await AsyncStorage.getItem(resyncKey) !== null) return;
+  try {
+    const localConvos = await readJsonStorage<any[]>(CONVOS_KEY, []);
+    const intact = Array.isArray(localConvos)
+      ? localConvos.filter((c) => Array.isArray(c?.messages) && c.messages.some(
+          (m: any) => (m?.role && m.role !== 'user') || messageHasRichPayload(m),
+        ))
+      : [];
+    if (intact.length > 0 && !applyingRemoteChanges && !cloudMutationQueuePaused) {
+      const sanitized = sanitizeAiConversationsForSync(intact);
+      if (sanitized.length > 0) {
+        await enqueueCloudOperation({
+          type: 'aiChatData',
+          action: 'set',
+          value: { conversations: sanitized },
+        });
+      }
+    }
+    await AsyncStorage.setItem(resyncKey, 'true');
+  } catch (err) {
+    warnSync('Poll', 'Could not enqueue one-time AI chat rich resync', err);
   }
 }
 
@@ -977,6 +993,8 @@ export async function pollCloudChangesWithResult(options?: { ignoreBackoff?: boo
         logSync('Poll', 'Bailing: not signed in');
         return { ok: false, error: 'Sign in to sync your library' };
       }
+
+      await repairIntactLocalAiChatsOnce(user.userId);
 
       // Pull deltas while an upload is retrying. Waiting for a large or slow
       // outbox here starves cross-device updates. Full snapshots still wait for
@@ -1119,7 +1137,10 @@ export async function pollCloudChangesWithResult(options?: { ignoreBackoff?: boo
           if (change.action === 'set' && change.type === 'preferences') await applyNsfwPreference(change.value?.nsfwFilterEnabled);
           if (change.type === 'aiChatData') {
             if (change.action === 'clear') await applyIncomingAiChatData(null, { resetIfNull: true });
-            else if (change.action === 'set' && change.value) await applyIncomingAiChatData(change.value);
+            else if (change.action === 'set' && change.value) {
+              const aiRes = await applyIncomingAiChatData(change.value);
+              queueAiRepairIfNeeded(aiRes.repairedConversations);
+            }
           }
         }
         await AsyncStorage.setItem('cloud_sync_revision', String(nextRevision));

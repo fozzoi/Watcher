@@ -151,6 +151,7 @@ export interface TMDBCrewMember {
   name: string;
   profile_path: string | null;
   job: string;
+  roles?: string[];
 }
 
 export interface TMDBExternalIds {
@@ -219,6 +220,7 @@ export interface TMDBResult {
   popularity?: number;
    
   cast?: TMDBCastMember[];
+  crew?: TMDBCrewMember[];
   director?: TMDBCrewMember;
   directors?: TMDBCrewMember[];
   character?: string;
@@ -1254,6 +1256,117 @@ export const getMovieCollectionInfo = async (
   }
 };
 
+const CREW_ROLE_PRIORITY: Record<string, number> = {
+  creator: 0,
+  director: 1,
+  'co-director': 2,
+  actor: 3,
+  producer: 4,
+  'executive producer': 5,
+  'co-producer': 6,
+  screenplay: 7,
+  writer: 8,
+  story: 9,
+  'director of photography': 10,
+  cinematography: 11,
+  'original music composer': 12,
+  music: 13,
+  composer: 14,
+  editor: 15,
+  'film editing': 16,
+  'production design': 17,
+  'costume design': 18,
+};
+
+function crewRoleRank(role: string): number {
+  const key = role.trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(CREW_ROLE_PRIORITY, key)
+    ? CREW_ROLE_PRIORITY[key]
+    : 50;
+}
+
+export function buildMergedCrewList(
+  castList: any[] = [],
+  createdBy: any[] = [],
+  rawCrew: any[] = [],
+): TMDBCrewMember[] {
+  const castIds = new Set<number>(
+    (Array.isArray(castList) ? castList : [])
+      .map((member: any) => Number(member?.id))
+      .filter((id) => Number.isFinite(id) && id > 0),
+  );
+  const byId = new Map<
+    number,
+    { id: number; name: string; profile_path: string | null; roles: string[] }
+  >();
+
+  const pushRole = (person: any, roleLabel: string) => {
+    const id = Number(person?.id);
+    if (!Number.isFinite(id) || id <= 0) return;
+    const cleanedRole = String(roleLabel || '').trim();
+    if (!cleanedRole) return;
+    const existing = byId.get(id);
+    if (!existing) {
+      byId.set(id, {
+        id,
+        name: String(person?.name || 'Unknown Crew').trim() || 'Unknown Crew',
+        profile_path: person?.profile_path || null,
+        roles: [cleanedRole],
+      });
+      return;
+    }
+    if (!existing.profile_path && person?.profile_path) {
+      existing.profile_path = person.profile_path;
+    }
+    if (!existing.roles.some((r) => r.toLowerCase() === cleanedRole.toLowerCase())) {
+      existing.roles.push(cleanedRole);
+    }
+  };
+
+  for (const c of Array.isArray(createdBy) ? createdBy : []) {
+    pushRole(c, 'Creator');
+  }
+  for (const m of Array.isArray(rawCrew) ? rawCrew : []) {
+    const rawRoles = Array.isArray(m?.roles) && m.roles.length > 0
+      ? m.roles
+      : [m?.job || m?.role || m?.department || 'Crew'];
+    for (const r of rawRoles) {
+      pushRole(m, r);
+    }
+  }
+
+  // If a credited crew member also starred in the cast, prepend "Actor" cleanly (e.g. "Actor, Producer").
+  for (const entry of byId.values()) {
+    if (castIds.has(entry.id) && !entry.roles.some((r) => r.toLowerCase() === 'actor')) {
+      entry.roles.push('Actor');
+    }
+  }
+
+  return Array.from(byId.values())
+    .map((entry) => {
+      const sortedRoles = [...entry.roles].sort((a, b) => crewRoleRank(a) - crewRoleRank(b));
+      const topRank = crewRoleRank(sortedRoles[0] || '');
+      return {
+        entry: {
+          id: entry.id,
+          name: entry.name,
+          profile_path: entry.profile_path,
+          roles: sortedRoles,
+          job: sortedRoles.slice(0, 3).join(', '),
+        } as TMDBCrewMember,
+        topRank,
+        hasPhoto: entry.profile_path ? 1 : 0,
+      };
+    })
+    .sort((a, b) => {
+      if (a.topRank !== b.topRank) return a.topRank - b.topRank;
+      if (a.hasPhoto !== b.hasPhoto) return b.hasPhoto - a.hasPhoto;
+      return 0;
+    })
+    .slice(0, 40)
+    .map((wrapped) => wrapped.entry);
+}
+
 const buildFullDetailsResult = (
   item: TMDBResult,
   data: any,
@@ -1290,6 +1403,8 @@ const buildFullDetailsResult = (
     profile_path: member.profile_path || null,
     character: member.character || "Unknown Character"
   }));
+
+  const crew = buildMergedCrewList(cast, data.created_by, data.credits?.crew);
 
   const directorsMap = new Map<number, TMDBCrewMember>();
   if (Array.isArray(data.created_by)) {
@@ -1338,6 +1453,7 @@ const buildFullDetailsResult = (
     theatrical_release_date,
     digital_release_date,
     cast,
+    crew,
     director,
     directors,
     seasons: seasonsData,

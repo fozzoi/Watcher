@@ -5,6 +5,7 @@ import {
   TouchableOpacity,
   Text,
   StyleSheet,
+  Platform,
   useWindowDimensions,
   NativeSyntheticEvent,
   NativeScrollEvent,
@@ -106,9 +107,18 @@ let persistentScrollX = 0;
 const persistentLayouts: Record<number, { x: number; width: number }> = {};
 
 const GenreFilter = memo(({ selectedGenre, onSelectGenre }: GenreFilterProps) => {
+  const { colors } = useAppTheme();
   const { width: windowWidth } = useWindowDimensions();
   const scrollRef = useRef<any>(null);
+  const scrollXRef = useRef(persistentScrollX);
   const isInitialCenteringDone = useRef(false);
+
+  const scrollByStep = useCallback((direction: -1 | 1) => {
+    const nextX = Math.max(0, scrollXRef.current + direction * 240);
+    scrollRef.current?.scrollTo({ x: nextX, animated: true });
+    scrollXRef.current = nextX;
+    persistentScrollX = nextX;
+  }, []);
 
   const centerChip = useCallback(
     (genreId: number, animated: boolean = true) => {
@@ -160,15 +170,28 @@ const GenreFilter = memo(({ selectedGenre, onSelectGenre }: GenreFilterProps) =>
   );
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    persistentScrollX = event.nativeEvent.contentOffset.x;
+    const x = event.nativeEvent.contentOffset.x;
+    scrollXRef.current = x;
+    persistentScrollX = x;
   };
 
   return (
-    <View style={styles.genreFilterContainer}>
+    <View style={[styles.genreFilterContainer, Platform.OS === 'web' && styles.genreFilterWebRow]}>
+      {Platform.OS === 'web' && (
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => scrollByStep(-1)}
+          accessibilityLabel="Scroll genres left"
+          style={[styles.webArrowBtn, { backgroundColor: colors.surfaceContainer, borderColor: colors.border }]}
+        >
+          <Ionicons name="chevron-back" size={16} color={colors.text} />
+        </TouchableOpacity>
+      )}
       <ScrollView
         ref={scrollRef}
         horizontal
         showsHorizontalScrollIndicator={false}
+        style={Platform.OS === 'web' ? styles.webScrollFlex : undefined}
         contentContainerStyle={styles.genreFilterContent}
         onScroll={handleScroll}
         scrollEventThrottle={32}
@@ -184,6 +207,16 @@ const GenreFilter = memo(({ selectedGenre, onSelectGenre }: GenreFilterProps) =>
           />
         ))}
       </ScrollView>
+      {Platform.OS === 'web' && (
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => scrollByStep(1)}
+          accessibilityLabel="Scroll genres right"
+          style={[styles.webArrowBtn, { backgroundColor: colors.surfaceContainer, borderColor: colors.border }]}
+        >
+          <Ionicons name="chevron-forward" size={16} color={colors.text} />
+        </TouchableOpacity>
+      )}
     </View>
   );
 });
@@ -195,6 +228,25 @@ const styles = StyleSheet.create({
     marginVertical: 6,
     paddingVertical: 6,
     overflow: 'visible',
+  },
+  genreFilterWebRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: HORIZONTAL_MARGIN,
+  },
+  webScrollFlex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  webArrowBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.sm,
   },
   genreFilterContent: {
     paddingHorizontal: HORIZONTAL_MARGIN,

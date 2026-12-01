@@ -53,20 +53,43 @@ type Movie = {
 type Actor = {
   id: string | number;
   name: string;
-  profile_path?: string;
+  profile_path?: string | null;
   known_for?: string;
+  known_for_department?: string;
 };
 
 type ChatMessage =
-  | { id: string; role: 'user'; kind: 'text'; text: string }
-  | { id: string; role: 'bot'; kind: 'text'; text: string }
-  | { id: string; role: 'bot'; kind: 'typing' }
-  | { id: string; role: 'bot'; kind: 'movies'; text?: string; movies: Movie[]; titles?: string[] }
-  | { id: string; role: 'bot'; kind: 'actors'; text?: string; actors: Actor[] }
-  | { id: string; role: 'bot'; kind: 'movie_detail'; text?: string; movie: Movie }
-  | { id: string; role: 'bot'; kind: 'table'; title?: string; text?: string; headers: string[]; rows: (string | number)[][] }
-  | { id: string; role: 'bot'; kind: 'list'; title?: string; text?: string; items: any[]; ordered?: boolean }
-  | { id: string; role: 'bot'; kind: 'error'; text: string; retryText?: string };
+  | { id: string; role: 'user'; kind: 'text'; text: string; timestamp?: number }
+  | { id: string; role: 'bot' | 'assistant' | 'model'; kind: 'text'; text: string; timestamp?: number }
+  | { id: string; role: 'bot'; kind: 'typing'; timestamp?: number }
+  | { id: string; role: 'bot' | 'assistant' | 'model'; kind: 'movies'; text?: string; movies: Movie[]; titles?: string[]; timestamp?: number }
+  | { id: string; role: 'bot' | 'assistant' | 'model'; kind: 'actors'; text?: string; actors: Actor[]; timestamp?: number }
+  | { id: string; role: 'bot' | 'assistant' | 'model'; kind: 'movie_detail'; text?: string; movie: Movie; timestamp?: number }
+  | {
+      id: string;
+      role: 'bot' | 'assistant' | 'model';
+      kind: 'table';
+      title?: string;
+      text?: string;
+      headers?: string[];
+      rows?: (string | number)[][];
+      tableHeaders?: string[];
+      tableRows?: (string | number)[][];
+      timestamp?: number;
+    }
+  | {
+      id: string;
+      role: 'bot' | 'assistant' | 'model';
+      kind: 'list';
+      title?: string;
+      listTitle?: string;
+      text?: string;
+      items?: any[];
+      listItems?: any[];
+      ordered?: boolean;
+      timestamp?: number;
+    }
+  | { id: string; role: 'bot' | 'assistant' | 'model'; kind: 'error'; text: string; retryText?: string; timestamp?: number };
 
 const STARTER_PROMPTS = [
   'Compare Oppenheimer vs Interstellar',
@@ -104,12 +127,26 @@ const displayText = (raw?: string) => {
 
 /** Turns whatever the API layer returned into a safe ChatMessage. */
 const normalizeBotReply = (reply: any): ChatMessage => {
-  const msg: any = { id: uid(), role: 'bot', ...reply };
+  const msg: any = { id: uid(), role: 'bot', timestamp: Date.now(), ...reply };
   if (!msg.kind || msg.kind === 'text') {
     msg.kind = 'text';
     msg.text = displayText(msg.text);
   }
   return msg as ChatMessage;
+};
+
+const inferChatMessageKind = (m: any): ChatMessage['kind'] => {
+  if (m?.kind) return m.kind;
+  if (Array.isArray(m?.movies) && m.movies.length > 0) return 'movies';
+  if (m?.movie?.id) return 'movie_detail';
+  if (Array.isArray(m?.actors) && m.actors.length > 0) return 'actors';
+  if ((Array.isArray(m?.rows) && m.rows.length > 0) || (Array.isArray(m?.tableRows) && m.tableRows.length > 0)) {
+    return 'table';
+  }
+  if ((Array.isArray(m?.items) && m.items.length > 0) || (Array.isArray(m?.listItems) && m.listItems.length > 0)) {
+    return 'list';
+  }
+  return 'text';
 };
 
 // ────────────────────────────────────────────────────────────────
@@ -379,6 +416,14 @@ const AiChat = () => {
   // scroll bookkeeping
   const messagesRef = useRef<ChatMessage[]>([]);
   messagesRef.current = messages;
+  const conversationIdRef = useRef(conversationId);
+  const sendingRef = useRef(sending);
+  const skipNextSaveRef = useRef(false);
+
+  useEffect(() => {
+    conversationIdRef.current = conversationId;
+    sendingRef.current = sending;
+  }, [conversationId, sending]);
   const listHeight = useRef(0);
   const nearBottom = useRef(true);
   const pendingReplyId = useRef<string | null>(null);
@@ -488,7 +533,19 @@ const AiChat = () => {
 
   useEffect(() => {
     const sub = DeviceEventEmitter.addListener('watcher_ai_chat_synced', () => {
-      listConversations().then(setConversations).catch(() => {});
+      listConversations()
+        .then((convos) => {
+          setConversations(convos);
+          if (sendingRef.current) return;
+          const active = convos.find((c) => c.id === conversationIdRef.current);
+          if (!active || !Array.isArray(active.messages)) return;
+          const nextMsgs = (active.messages as ChatMessage[]).filter((m) => m && m.kind !== 'typing');
+          if (JSON.stringify(nextMsgs) !== JSON.stringify(messagesRef.current)) {
+            skipNextSaveRef.current = true;
+            setMessages(nextMsgs);
+          }
+        })
+        .catch(() => {});
       getUserMemory().then(setUserMemoryState).catch(() => {});
     });
     return () => sub.remove();
@@ -507,6 +564,10 @@ const AiChat = () => {
 
   // ── Persist conversations (never while typing / never empty) ─
   useEffect(() => {
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
     if (messages.length === 0 || messages.some((m) => m.kind === 'typing')) return;
     const convo: Conversation = {
       id: conversationId,
@@ -519,7 +580,7 @@ const AiChat = () => {
     saveConversation(convo)
       .then(() => listConversations().then(setConversations))
       .catch(() => {});
-  }, [messages]);
+  }, [messages, conversationId]);
 
   // ── Actions ─────────────────────────────────────────────────
 
@@ -527,11 +588,13 @@ const AiChat = () => {
     await persistAiName(name);
     setAiNameState(name);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    skipNextSaveRef.current = true;
     setMessages([]);
   };
 
   const startNewChat = () => {
     setConversationId(uid());
+    skipNextSaveRef.current = true;
     setMessages([]);
     setSidebarOpen(false);
   };
@@ -540,7 +603,8 @@ const AiChat = () => {
     const convo = conversations.find((c) => c.id === id);
     if (!convo) return;
     setConversationId(convo.id);
-    setMessages((convo.messages as ChatMessage[]).filter((m) => m.kind !== 'typing'));
+    skipNextSaveRef.current = true;
+    setMessages((convo.messages as ChatMessage[]).filter((m) => m && m.kind !== 'typing'));
     setSidebarOpen(false);
     setTimeout(() => scrollToEnd(false), 50);
   };
@@ -572,7 +636,7 @@ const AiChat = () => {
       const last = history[history.length - 1];
       if (last && last.role === 'user' && (last as any).text === text) history = history.slice(0, -1);
     } else {
-      pushMessage({ id: uid(), role: 'user', kind: 'text', text });
+      pushMessage({ id: uid(), role: 'user', kind: 'text', text, timestamp: Date.now() });
     }
 
     const typingId = uid();
@@ -703,34 +767,38 @@ const AiChat = () => {
   };
 
   const renderBody = (m: ChatMessage) => {
-    switch (m.kind) {
-      case 'text':
-        if (m.role === 'user') {
+    const resolvedKind = inferChatMessageKind(m);
+    switch (resolvedKind) {
+      case 'text': {
+        const textMsg = m as Extract<ChatMessage, { kind: 'text' }>;
+        if (textMsg.role === 'user') {
           return (
             <View style={styles.userBubble}>
-              <FormattedMarkdownText text={m.text} style={styles.userText} baseColor="#FFFFFF" boldColor="#FFFFFF" selectable />
+              <FormattedMarkdownText text={textMsg.text || ''} style={styles.userText} baseColor="#FFFFFF" boldColor="#FFFFFF" selectable />
             </View>
           );
         }
-        return botText(m.text);
+        return botText(textMsg.text);
+      }
 
       case 'typing':
         return <View style={styles.botRow}><TypingDots /></View>;
 
       case 'movies': {
-        const movies = (m.movies || []).filter((x): x is Movie => !!x && !!x.id);
+        const rawMsg = m as Extract<ChatMessage, { kind: 'movies' }>;
+        const movies = (rawMsg.movies || []).filter((x): x is Movie => !!x && !!x.id);
         return (
           <View>
-            {botText(m.text)}
+            {botText(rawMsg.text)}
             {movies.length > 0 ? (
               <View style={styles.cardStack}>
                 {movies.map((item) => (
                   <MovieCard key={String(item.id)} movie={item} watched={isMovieWatched(item)} onPress={openMovie} />
                 ))}
               </View>
-            ) : m.titles && m.titles.length > 0 ? (
+            ) : rawMsg.titles && rawMsg.titles.length > 0 ? (
               <View style={[styles.botRow, { marginTop: 6 }]}>
-                {m.titles.map((t: string, i: number) => (
+                {rawMsg.titles.map((t: string, i: number) => (
                   <Text key={i} style={[styles.botText, { marginBottom: 4, color: isDark ? '#E8E8E8' : colors.textSecondary }]}>• {t}</Text>
                 ))}
               </View>
@@ -739,23 +807,26 @@ const AiChat = () => {
         );
       }
 
-      case 'movie_detail':
+      case 'movie_detail': {
+        const detailMsg = m as Extract<ChatMessage, { kind: 'movie_detail' }>;
         return (
           <View>
-            {botText(m.text)}
-            {!!m.movie?.id && (
+            {botText(detailMsg.text)}
+            {!!detailMsg.movie?.id && (
               <View style={styles.cardStack}>
-                <MovieCard movie={m.movie} watched={isMovieWatched(m.movie)} onPress={openMovie} lines={4} />
+                <MovieCard movie={detailMsg.movie} watched={isMovieWatched(detailMsg.movie)} onPress={openMovie} lines={4} />
               </View>
             )}
           </View>
         );
+      }
 
       case 'actors': {
-        const actors = (m.actors || []).filter((x): x is Actor => !!x && !!x.id);
+        const actorMsg = m as Extract<ChatMessage, { kind: 'actors' }>;
+        const actors = (actorMsg.actors || []).filter((x): x is Actor => !!x && !!x.id);
         return (
           <View>
-            {botText(m.text)}
+            {botText(actorMsg.text)}
             {actors.length > 0 && (
               <FlatList
                 horizontal
@@ -764,58 +835,70 @@ const AiChat = () => {
                 keyExtractor={(a) => String(a.id)}
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.actorRow}
-                renderItem={({ item, index }) => (
-                  <Animated.View entering={FadeInUp.delay(index * 70).springify()}>
-                    <TouchableOpacity
-                      activeOpacity={0.85}
-                      style={styles.actorCard}
-                      onPress={() => navigateToCastDetails(item)}
-                      accessibilityRole="button"
-                      accessibilityLabel={item.name}
-                    >
-                      {item.profile_path ? (
-                        <Image
-                          source={{ uri: getImageUrl(item.profile_path, 'w185') }}
-                          style={styles.actorAvatar}
-                          contentFit="cover"
-                          cachePolicy="disk"
-                          transition={150}
-                          recyclingKey={String(item.id)}
-                        />
-                      ) : (
-                        <View style={[styles.actorAvatar, styles.posterEmpty, { backgroundColor: isDark ? '#1A1A20' : colors.surfaceContainerHigh, borderColor: isDark ? ai.border : colors.border }]}>
-                          <Ionicons name="person-outline" size={24} color={ai.textMute} />
-                        </View>
-                      )}
-                      <Text numberOfLines={1} style={[styles.actorName, { color: colors.text }]}>{item.name}</Text>
-                      {!!item.known_for && <Text numberOfLines={1} style={styles.actorKnownFor}>{item.known_for}</Text>}
-                    </TouchableOpacity>
-                  </Animated.View>
-                )}
+                renderItem={({ item, index }) => {
+                  const creditLabel = item.known_for || item.known_for_department;
+                  return (
+                    <Animated.View entering={FadeInUp.delay(index * 70).springify()}>
+                      <TouchableOpacity
+                        activeOpacity={0.85}
+                        style={styles.actorCard}
+                        onPress={() => navigateToCastDetails(item)}
+                        accessibilityRole="button"
+                        accessibilityLabel={item.name}
+                      >
+                        {item.profile_path ? (
+                          <Image
+                            source={{ uri: getImageUrl(item.profile_path, 'w185') }}
+                            style={styles.actorAvatar}
+                            contentFit="cover"
+                            cachePolicy="disk"
+                            transition={150}
+                            recyclingKey={String(item.id)}
+                          />
+                        ) : (
+                          <View style={[styles.actorAvatar, styles.posterEmpty, { backgroundColor: isDark ? '#1A1A20' : colors.surfaceContainerHigh, borderColor: isDark ? ai.border : colors.border }]}>
+                            <Ionicons name="person-outline" size={24} color={ai.textMute} />
+                          </View>
+                        )}
+                        <Text numberOfLines={1} style={[styles.actorName, { color: colors.text }]}>{item.name}</Text>
+                        {!!creditLabel && <Text numberOfLines={1} style={styles.actorKnownFor}>{creditLabel}</Text>}
+                      </TouchableOpacity>
+                    </Animated.View>
+                  );
+                }}
               />
             )}
           </View>
         );
       }
 
-      case 'table':
-        return <AiComparisonTable title={m.title} text={m.text} headers={m.headers} rows={m.rows} />;
+      case 'table': {
+        const tableMsg = m as Extract<ChatMessage, { kind: 'table' }>;
+        const headers = tableMsg.headers ?? tableMsg.tableHeaders ?? [];
+        const rows = tableMsg.rows ?? tableMsg.tableRows ?? [];
+        return <AiComparisonTable title={tableMsg.title} text={tableMsg.text} headers={headers} rows={rows} />;
+      }
 
-      case 'list':
-        return <AiStructuredList title={m.title} text={m.text} items={m.items} ordered={m.ordered ?? true} />;
+      case 'list': {
+        const listMsg = m as Extract<ChatMessage, { kind: 'list' }>;
+        const title = listMsg.title ?? listMsg.listTitle;
+        const items = listMsg.items ?? listMsg.listItems ?? [];
+        return <AiStructuredList title={title} text={listMsg.text} items={items} ordered={listMsg.ordered ?? true} />;
+      }
 
-      case 'error':
+      case 'error': {
+        const errMsg = m as Extract<ChatMessage, { kind: 'error' }>;
         return (
           <View style={styles.errorRow}>
             <Ionicons name="alert-circle-outline" size={16} color={ai.accentText} />
-            <Text style={styles.errorText}>{m.text}</Text>
-            {!!m.retryText && (
+            <Text style={styles.errorText}>{errMsg.text}</Text>
+            {!!errMsg.retryText && (
               <TouchableOpacity
                 activeOpacity={0.7}
                 hitSlop={10}
                 onPress={() => {
-                  setMessages((prev) => prev.filter((x) => x.id !== m.id));
-                  handleSend(m.retryText, true);
+                  setMessages((prev) => prev.filter((x) => x.id !== errMsg.id));
+                  handleSend(errMsg.retryText, true);
                 }}
               >
                 <Text style={[styles.retryText, { color: colors.text }]}>Retry</Text>
@@ -823,9 +906,10 @@ const AiChat = () => {
             )}
           </View>
         );
+      }
 
       default:
-        return null;
+        return botText((m as any).text);
     }
   };
 

@@ -87,22 +87,6 @@ export const MovieDetailSkeleton: React.FC = () => {
             <ShimmerBlock width="75%" height={14} style={{ marginBottom: 24 }} />
           </View>
 
-          {/* Directors Section */}
-          <View style={styles.section}>
-            <ShimmerBlock width={90} height={15} style={{ marginBottom: 14 }} />
-            <View style={styles.horizontalRow}>
-              {[1, 2, 3].map((i) => (
-                <View key={i} style={styles.directorCard}>
-                  <ShimmerBlock width={38} height={38} borderRadius={19} />
-                  <View style={{ gap: 4 }}>
-                    <ShimmerBlock width={60} height={12} borderRadius={4} />
-                    <ShimmerBlock width={40} height={10} borderRadius={4} />
-                  </View>
-                </View>
-              ))}
-            </View>
-          </View>
-
           {/* Cast Section */}
           <View style={styles.section}>
             <ShimmerBlock width={70} height={15} style={{ marginBottom: 14 }} />
@@ -112,6 +96,20 @@ export const MovieDetailSkeleton: React.FC = () => {
                   <ShimmerBlock width={95} height={135} borderRadius={14} />
                   <ShimmerBlock width={80} height={12} style={{ marginTop: 8 }} borderRadius={4} />
                   <ShimmerBlock width={55} height={10} style={{ marginTop: 4 }} borderRadius={4} />
+                </View>
+              ))}
+            </View>
+          </View>
+
+          {/* Crew Section */}
+          <View style={styles.section}>
+            <ShimmerBlock width={70} height={15} style={{ marginBottom: 14 }} />
+            <View style={styles.horizontalRow}>
+              {[1, 2, 3].map((i) => (
+                <View key={i} style={styles.crewCard}>
+                  <ShimmerBlock width={78} height={78} borderRadius={39} />
+                  <ShimmerBlock width={68} height={12} style={{ marginTop: 8 }} borderRadius={4} />
+                  <ShimmerBlock width={52} height={10} style={{ marginTop: 4 }} borderRadius={4} />
                 </View>
               ))}
             </View>
@@ -205,11 +203,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 12,
   },
-  directorCard: {
-    flexDirection: 'row',
+  crewCard: {
+    width: 96,
     alignItems: 'center',
-    gap: 10,
-    marginRight: 12,
   },
   castCard: {
     width: 95,
