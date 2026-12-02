@@ -7,14 +7,14 @@ import {
   Dimensions,
 } from 'react-native';
 import { LoadingIndicator } from '../shared/LoadingIndicator';
+import { MediaImage } from '../shared/MediaFallback';
 import { useRouter } from 'expo-router';
-import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { getSavedItems, subscribeToSavedItemsChanges, hasSavedItem } from '../../database';
 import { toggleWatchlistGlobal } from '../../state/savedState';
-import { getTrendingToday, getImageUrl, TMDBResult } from '../../tmdb';
+import { getTrendingToday, TMDBResult } from '../../tmdb';
 import { warmPaletteForMedia } from '../../utils/colorExtractor';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -378,10 +378,13 @@ export const ChromeStyleWidget = memo(({ onOpenSearch, onSelectTrending }: Chrom
             >
               {/* Media Poster / Thumbnail */}
               <View style={styles.posterWrapper}>
-                <Image
-                  source={{ uri: getImageUrl(currentItem.poster_path || currentItem.backdrop_path || null, 'w342') }}
+                <MediaImage
+                  path={currentItem.poster_path || currentItem.backdrop_path || null}
+                  size="w342"
+                  variant={isTv ? 'tv' : 'poster'}
+                  label={currentItem.title || currentItem.name}
+                  showLabel
                   style={styles.posterImage}
-                  contentFit="cover"
                   transition={250}
                 />
                 {/* Format Tag */}

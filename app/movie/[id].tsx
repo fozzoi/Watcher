@@ -23,6 +23,7 @@ import { LegendList } from '@legendapp/list/react-native';
 import { useSelector } from '@legendapp/state/react';
 import { savedStore$, syncSavedStore, toggleWatchlistGlobal } from '../../src/state/savedState';
 import { LoadingIndicator } from '../../src/components/shared/LoadingIndicator';
+import { MediaFallback, MediaImage } from '../../src/components/shared/MediaFallback';
 import {
   getImageUrl,
   getSimilarMedia,
@@ -134,27 +135,36 @@ const CardShimmer = React.memo(({ width, height }: { width: DimensionValue; heig
 ));
 
 const MemoizedSimilarCard = React.memo(({ item, cardWidth, isAmbientActive, onPress }: any) => {
-  const { colors, isDark } = useAppTheme();
-  const posterUrl = getImageUrl(item.poster_path, 'w342');
+  const { colors } = useAppTheme();
+  const titleText = item.title || item.name;
   return (
     <TouchableOpacity
       activeOpacity={0.92}
       style={[styles.similarCard, { width: cardWidth }]}
       onPress={() => onPress(item)}
     >
-      <Image
-        source={{ uri: posterUrl }}
-        style={[styles.similarImg, { width: cardWidth, height: cardWidth * 1.5, backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer }]}
-        contentFit="cover"
-        cachePolicy="disk"
-        recyclingKey={posterUrl}
+      <MediaImage
+        path={item.poster_path}
+        size="w342"
+        variant={item.media_type === 'tv' ? 'tv' : 'poster'}
+        label={titleText}
+        showLabel
+        isAmbientActive={isAmbientActive}
+        style={[
+          styles.similarImg,
+          {
+            width: cardWidth,
+            height: cardWidth * 1.5,
+            backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer,
+          },
+        ]}
       />
       <View style={styles.ratingBadge}>
         <Ionicons name="star" size={9} color={C.gold} />
         <Text style={styles.ratingText}>{item.vote_average ? item.vote_average.toFixed(1) : 'N/A'}</Text>
       </View>
       <Text style={[styles.similarTitle, { color: isAmbientActive ? '#FFFFFF' : colors.text }]} numberOfLines={2}>
-        {item.title || item.name}
+        {titleText}
       </Text>
     </TouchableOpacity>
   );
@@ -162,7 +172,6 @@ const MemoizedSimilarCard = React.memo(({ item, cardWidth, isAmbientActive, onPr
 
 const MemoizedCrewCard = React.memo(({ item, isAmbientActive, onPress }: any) => {
   const { colors } = useAppTheme();
-  const profileUrl = item.profile_path ? getImageUrl(item.profile_path, 'w185') : null;
   const roleLabel = item.job || (Array.isArray(item.roles) ? item.roles.slice(0, 3).join(', ') : item.role) || 'Crew';
   return (
     <TouchableOpacity
@@ -170,29 +179,23 @@ const MemoizedCrewCard = React.memo(({ item, isAmbientActive, onPress }: any) =>
       style={styles.crewCard}
       onPress={() => onPress(item.id, item)}
     >
-      {profileUrl ? (
-        <Image
-          source={{ uri: profileUrl }}
-          style={[
-            styles.crewImg,
-            { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer },
-          ]}
-          contentFit="cover"
-          cachePolicy="disk"
-          priority="low"
-          recyclingKey={profileUrl}
-        />
-      ) : (
-        <View
-          style={[
-            styles.crewImg,
-            styles.crewFallback,
-            { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer },
-          ]}
-        >
-          <Ionicons name="person" size={28} color={isAmbientActive ? 'rgba(255,255,255,0.45)' : colors.textSecondary} />
-        </View>
-      )}
+      <MediaImage
+        path={item.profile_path}
+        size="w185"
+        variant="person"
+        label={item.name}
+        isAmbientActive={isAmbientActive}
+        priority="low"
+        style={[
+          styles.crewImg,
+          { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer },
+        ]}
+        fallbackStyle={[
+          styles.crewImg,
+          styles.crewFallback,
+          { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer },
+        ]}
+      />
       <Text style={[styles.crewName, { color: isAmbientActive ? '#FFFFFF' : colors.text }]} numberOfLines={2}>
         {item.name}
       </Text>
@@ -204,23 +207,28 @@ const MemoizedCrewCard = React.memo(({ item, isAmbientActive, onPress }: any) =>
 });
 
 const MemoizedCastCard = React.memo(({ item, cardWidth, isAmbientActive, onPress }: any) => {
-  const { colors, isDark } = useAppTheme();
-  const profileUrl = item.profile_path
-    ? getImageUrl(item.profile_path, 'w185')
-    : 'https://via.placeholder.com/150';
+  const { colors } = useAppTheme();
   return (
     <TouchableOpacity
       activeOpacity={0.92}
       style={{ width: cardWidth }}
       onPress={() => onPress(item.id, item)}
     >
-      <Image
-        source={{ uri: profileUrl }}
-        style={[styles.castImg, { width: cardWidth, height: cardWidth * 1.35, backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer }]}
-        contentFit="cover"
-        cachePolicy="disk"
+      <MediaImage
+        path={item.profile_path}
+        size="w185"
+        variant="person"
+        label={item.name}
+        isAmbientActive={isAmbientActive}
         priority="low"
-        recyclingKey={profileUrl}
+        style={[
+          styles.castImg,
+          {
+            width: cardWidth,
+            height: cardWidth * 1.35,
+            backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer,
+          },
+        ]}
       />
       <Text style={[styles.castName, { color: isAmbientActive ? '#FFFFFF' : colors.text }]} numberOfLines={1}>
         {item.name}
@@ -235,10 +243,7 @@ const MemoizedCastCard = React.memo(({ item, cardWidth, isAmbientActive, onPress
 });
 
 const MemoizedEpisodeRow = React.memo(({ ep, isActive, isPlayed, episodeThumbWidth, isAmbientActive, onPlay }: any) => {
-  const { colors, isDark } = useAppTheme();
-  const stillUrl = ep.still_path
-    ? getImageUrl(ep.still_path, 'w185')
-    : 'https://via.placeholder.com/150';
+  const { colors } = useAppTheme();
   return (
     <TouchableOpacity
       activeOpacity={0.92}
@@ -255,12 +260,20 @@ const MemoizedEpisodeRow = React.memo(({ ep, isActive, isPlayed, episodeThumbWid
       onPress={() => onPlay(ep)}
     >
       <View style={{ position: 'relative' }}>
-        <Image
-          source={{ uri: stillUrl }}
-          style={[styles.epThumb, { width: episodeThumbWidth, height: episodeThumbWidth * 0.56, backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainerHigh }]}
-          contentFit="cover"
-          cachePolicy="disk"
-          recyclingKey={stillUrl}
+        <MediaImage
+          path={ep.still_path}
+          size="w185"
+          variant="still"
+          iconSize={20}
+          isAmbientActive={isAmbientActive}
+          style={[
+            styles.epThumb,
+            {
+              width: episodeThumbWidth,
+              height: episodeThumbWidth * 0.56,
+              backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainerHigh,
+            },
+          ]}
         />
         <View style={styles.epPlayOverlay}>
           <Ionicons name="play" size={16} color="#FFF" />
@@ -1925,19 +1938,27 @@ export default function DetailPage() {
 
       {/* Lightweight Static Hero Backdrop */}
       <View style={[styles.heroContainer, { height: HEADER_HEIGHT, backgroundColor: detailsBg }]} pointerEvents="none">
-        <Image
-          source={{ uri: heroImageUrl || undefined }}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          cachePolicy="disk"
-          priority="high"
-          onLoad={() => {
-            if (!palette && !paletteFailed && heroImageUrl) {
-              warmPalette(heroImageUrl);
-            }
-          }}
-          // contentPosition={{ top: 40, left: 'center' }}
-        />
+        {heroImageUrl ? (
+          <Image
+            source={{ uri: heroImageUrl }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            cachePolicy="disk"
+            priority="high"
+            onLoad={() => {
+              if (!palette && !paletteFailed && heroImageUrl) {
+                warmPalette(heroImageUrl);
+              }
+            }}
+          />
+        ) : (
+          <MediaFallback
+            variant="backdrop"
+            label={movie?.title || movie?.name}
+            isAmbientActive={isAmbientActive}
+            style={StyleSheet.absoluteFill}
+          />
+        )}
         <LinearGradient
           colors={heroGradientColors}
           locations={[0, 0.45, 1]}
@@ -2272,11 +2293,13 @@ export default function DetailPage() {
                     );
                   }}
                 >
-                  <Image
-                    source={{ uri: getImageUrl(movie.belongs_to_collection.backdrop_path, 'w500') }}
+                  <MediaImage
+                    path={movie.belongs_to_collection.backdrop_path || movie.belongs_to_collection.poster_path}
+                    size="w500"
+                    variant="backdrop"
+                    label={movie.belongs_to_collection.name}
+                    isAmbientActive={isAmbientActive}
                     style={styles.collectionBackdrop}
-                    contentFit="cover"
-                    cachePolicy="disk"
                   />
                   <LinearGradient
                     colors={['transparent', 'rgba(10,10,11,0.5)', '#0A0A0A']}

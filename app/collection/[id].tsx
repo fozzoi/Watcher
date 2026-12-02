@@ -25,6 +25,7 @@ import {
   TMDBResult,
 } from '../../src/tmdb';
 import { ShimmerBlock } from '../../src/components/shared/Shimmer';
+import { MediaFallback, MediaImage } from '../../src/components/shared/MediaFallback';
 import { useAppTheme, ACCENT_COLOR } from '../../src/theme';
 import {
   useImagePalette,
@@ -280,8 +281,13 @@ const CollectionDetails = () => {
         onPress={() => handleMoviePress(item)}
         activeOpacity={0.95}
       >
-        <Image
-          source={{ uri: getImageUrl(item.poster_path, 'w185') }}
+        <MediaImage
+          path={item.poster_path}
+          size="w185"
+          variant="poster"
+          label={item.title || item.name}
+          showLabel
+          isAmbientActive={isAmbientActive}
           style={[
             styles.moviePoster,
             {
@@ -290,8 +296,6 @@ const CollectionDetails = () => {
                 : colors.surfaceContainerHigh,
             },
           ]}
-          contentFit="cover"
-          cachePolicy="disk"
         />
         <View style={styles.movieInfo}>
           <Text
@@ -366,20 +370,29 @@ const CollectionDetails = () => {
     <>
       {/* Backdrop */}
       <View style={[styles.backdropContainer, { backgroundColor: detailsBg }]}>
-        <Image
-          source={{
-            uri: heroBackdropUrl || undefined,
-          }}
-          style={styles.backdropImage}
-          contentFit="cover"
-          cachePolicy="disk"
-          priority="high"
-          onLoad={() => {
-            if (!palette && !paletteFailed && heroBackdropUrl) {
-              warmPalette(heroBackdropUrl);
-            }
-          }}
-        />
+        {heroBackdropUrl ? (
+          <Image
+            source={{
+              uri: heroBackdropUrl,
+            }}
+            style={styles.backdropImage}
+            contentFit="cover"
+            cachePolicy="disk"
+            priority="high"
+            onLoad={() => {
+              if (!palette && !paletteFailed && heroBackdropUrl) {
+                warmPalette(heroBackdropUrl);
+              }
+            }}
+          />
+        ) : (
+          <MediaFallback
+            variant="backdrop"
+            label={collection?.name || collectionName}
+            isAmbientActive={isAmbientActive}
+            style={styles.backdropImage}
+          />
+        )}
         <LinearGradient
           colors={heroGradientColors}
           locations={[0, 0.45, 1]}

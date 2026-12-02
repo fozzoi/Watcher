@@ -425,6 +425,64 @@ describe('TMDB caching, priority queue, and error handling', () => {
     expect(bundle.images).toHaveLength(1);
   });
 
+  test('getPersonBundle includes Producer, Writer, Executive Producer, and merged Acting+Crew credits', async () => {
+    const tmdb = require('../tmdb') as typeof import('../tmdb');
+
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        id: 5001,
+        name: 'Multi Role Creator',
+        combined_credits: {
+          cast: [
+            { id: 101, title: 'Dual Role Film', media_type: 'movie', character: 'Greg Focker', popularity: 25 },
+            { id: 202, name: 'Late Show', media_type: 'tv', genre_ids: [10767] },
+          ],
+          crew: [
+            { id: 101, title: 'Dual Role Film', media_type: 'movie', job: 'Producer', department: 'Production', popularity: 25 },
+            { id: 303, title: 'Produced Movie', media_type: 'movie', job: 'Producer', department: 'Production', popularity: 40 },
+            { id: 303, title: 'Produced Movie', media_type: 'movie', job: 'Executive Producer', department: 'Production', popularity: 40 },
+            { id: 404, title: 'Written Work', media_type: 'movie', job: 'Screenplay', department: 'Writing', popularity: 15 },
+            { id: 404, name: 'TV Same ID', media_type: 'tv', job: 'Director', department: 'Directing', popularity: 20 },
+          ],
+        },
+        images: { profiles: [] },
+      },
+    });
+
+    const bundle = await tmdb.getPersonBundle(5001, { priority: 'high' });
+    expect(bundle.credits).toHaveLength(4);
+
+    const dual = bundle.credits.find((c: any) => c.id === 101);
+    expect(dual).toMatchObject({
+      credit_type: 'both',
+      character: 'Greg Focker · Producer',
+      job: 'Producer',
+    });
+
+    const produced = bundle.credits.find((c: any) => c.id === 303);
+    expect(produced).toMatchObject({
+      credit_type: 'crew',
+      character: 'Producer, Executive Producer',
+      job: 'Producer, Executive Producer',
+    });
+
+    const movie404 = bundle.credits.find((c: any) => c.id === 404 && c.media_type === 'movie');
+    const tv404 = bundle.credits.find((c: any) => c.id === 404 && c.media_type === 'tv');
+    expect(movie404?.job).toBe('Screenplay');
+    expect(tv404?.job).toBe('Director');
+
+    const counts = tmdb.getPersonRoleFilterCounts(bundle.credits);
+    expect(counts).toEqual({
+      all: 4,
+      acting: 1,
+      directing: 1,
+      producing: 2,
+      writing: 1,
+      crew: 0,
+    });
+    expect(tmdb.getImageUrl(null)).toBe('');
+  });
+
   test('an Explore refresh that loses its audience stops after the core shelves', async () => {
     const tmdb = require('../tmdb') as typeof import('../tmdb');
     const db = require('../database');

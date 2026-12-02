@@ -3,8 +3,8 @@ import { View, Text, ScrollView, FlatList, TouchableOpacity, Image, StyleSheet, 
 import { useRouter } from 'expo-router';
 import { useSelector } from '@legendapp/state/react';
 import { savedStore$ } from '../../state/savedState';
-import { getImageUrl } from '../../tmdb';
 import MovieCard from '../shared/MovieCard';
+import { MediaImage } from '../shared/MediaFallback';
 import { HORIZONTAL_MARGIN } from '../explore/ExploreConstants';
 import { logTasteEvent, TASTE_WEIGHTS } from '../../services/tasteProfile';
 import { useAppTheme } from '../../theme';
@@ -78,7 +78,13 @@ const SearchResultsList = memo(({ peopleResults = [], tmdbResults = [], savedIds
                     router.push(`/cast/${item.id}`);
                   }}
                 >
-                  <Image source={{ uri: getImageUrl(item.profile_path, 'w185') }} style={[styles.personImage, { backgroundColor: colors.surfaceContainerHigh }]} />
+                  <MediaImage
+                    path={item.profile_path}
+                    size="w185"
+                    variant="person"
+                    label={item.name}
+                    style={[styles.personImage, { backgroundColor: colors.surfaceContainerHigh }] as any}
+                  />
                   <Text style={[styles.personName, { color: colors.text }]} numberOfLines={1}>{item.name}</Text>
                 </TouchableOpacity>
               )}
@@ -106,7 +112,13 @@ const SearchResultsList = memo(({ peopleResults = [], tmdbResults = [], savedIds
                   style={[styles.collectionChip, { marginRight: 12, backgroundColor: colors.surfaceContainer, borderWidth: 0 }]} 
                   onPress={() => router.push(`/collection/${item.id}`)}
                 >
-                  <Image source={{ uri: getImageUrl(item.poster_path, 'w92') }} style={[styles.collectionChipImage, { backgroundColor: colors.surfaceContainerHigh }]} />
+                  <MediaImage
+                    path={item.poster_path}
+                    size="w92"
+                    variant="poster"
+                    compact
+                    style={[styles.collectionChipImage, { backgroundColor: colors.surfaceContainerHigh }] as any}
+                  />
                   <Text style={[styles.collectionChipText, { color: colors.text }]} numberOfLines={2}>{item.name || item.title}</Text>
                 </TouchableOpacity>
               )}

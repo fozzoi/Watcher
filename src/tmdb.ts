@@ -223,7 +223,12 @@ export interface TMDBResult {
   crew?: TMDBCrewMember[];
   director?: TMDBCrewMember;
   directors?: TMDBCrewMember[];
-  character?: string;
+  character?: string | null;
+  job?: string | null;
+  department?: string | null;
+  credit_type?: 'cast' | 'crew' | 'both';
+  credit_roles?: string[];
+  credit_departments?: string[];
   number_of_seasons?: number; 
   seasons?: TMDBSeason[];
   external_ids?: TMDBExternalIds; 
@@ -757,8 +762,8 @@ const fetchDoublePage = async (
   }
 };
 
-export const getImageUrl = (path: string | null, size: string = "w500"): string => {
-  if (!path) return "https://via.placeholder.com/500x750?text=No+Image";
+export const getImageUrl = (path: string | null | undefined, size: string = "w500"): string => {
+  if (!path) return "";
   if (/^https?:\/\//i.test(path)) return path;
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
 
@@ -1709,6 +1714,71 @@ export const isTalkOrSelfShow = (item: any): boolean => {
   return false;
 };
 
+export type PersonCreditRoleFilter = 'all' | 'acting' | 'directing' | 'producing' | 'writing' | 'crew';
+
+function classifyCrewBucket(role: string, department?: string): 'directing' | 'producing' | 'writing' | 'crew' {
+  const r = role.trim().toLowerCase();
+  const d = (department || '').trim().toLowerCase();
+  if ((r.includes('director') && !r.includes('director of photography')) || d === 'directing') {
+    return 'directing';
+  }
+  if (r.includes('producer') || d === 'production') {
+    return 'producing';
+  }
+  if (
+    r.includes('writer') ||
+    r.includes('screenplay') ||
+    r.includes('story') ||
+    r.includes('creator') ||
+    r.includes('teleplay') ||
+    d === 'writing'
+  ) {
+    return 'writing';
+  }
+  return 'crew';
+}
+
+export function matchesPersonRoleFilter(
+  item: Pick<TMDBResult, 'credit_type' | 'credit_roles' | 'credit_departments' | 'job' | 'department'>,
+  filter: PersonCreditRoleFilter,
+): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'acting') {
+    return item.credit_type === 'cast' || item.credit_type === 'both';
+  }
+  const roles = Array.isArray(item.credit_roles) && item.credit_roles.length > 0
+    ? item.credit_roles
+    : (item.job ? [item.job] : []);
+  const depts = Array.isArray(item.credit_departments) ? item.credit_departments : [];
+  if (roles.some((role, idx) => role.toLowerCase() !== 'acting' && classifyCrewBucket(role, depts[idx] || item.department || undefined) === filter)) {
+    return true;
+  }
+  if (filter !== 'crew') {
+    const targetDept = filter === 'directing' ? 'directing' : filter === 'producing' ? 'production' : 'writing';
+    return depts.some((dept) => dept.toLowerCase() === targetDept);
+  }
+  return false;
+}
+
+export function getPersonRoleFilterCounts(credits: TMDBResult[]) {
+  const counts: Record<PersonCreditRoleFilter, number> = {
+    all: credits.length,
+    acting: 0,
+    directing: 0,
+    producing: 0,
+    writing: 0,
+    crew: 0,
+  };
+  for (const item of credits) {
+    if (matchesPersonRoleFilter(item, 'acting')) counts.acting += 1;
+    if (matchesPersonRoleFilter(item, 'directing')) counts.directing += 1;
+    if (matchesPersonRoleFilter(item, 'producing')) counts.producing += 1;
+    if (matchesPersonRoleFilter(item, 'writing')) counts.writing += 1;
+    if (matchesPersonRoleFilter(item, 'crew')) counts.crew += 1;
+  }
+  return counts;
+}
+
 /**
  * Shared post-processing for a TMDB credits block (`combined_credits`,
  * `movie_credits`, or `tv_credits`). Used both by the standalone
@@ -1716,23 +1786,110 @@ export const isTalkOrSelfShow = (item: any): boolean => {
  */
 const formatActionCredits = (payload: any): TMDBResult[] => {
   const rawCast = Array.isArray(payload?.cast) ? payload.cast : [];
-  const castItems = rawCast.filter((item: any) => !isTalkOrSelfShow(item));
-  const crewItems = Array.isArray(payload?.crew) ? payload.crew : [];
+  const rawCrew = Array.isArray(payload?.crew) ? payload.crew : [];
 
-  // Filter the crew array to only get items where they were the Director
-  const directorialWorks = crewItems.filter((item: any) => item.job === "Director");
+  type EntryAcc = {
+    base: any;
+    mediaType: 'movie' | 'tv';
+    hasCast: boolean;
+    castCharacter: string;
+    crewRoles: string[];
+    crewDepartments: string[];
+  };
 
-  // Combine acting and directing arrays
-  const combined = [...castItems, ...directorialWorks];
+  const merged = new Map<string, EntryAcc>();
 
-  // Remove duplicates (e.g., if they act and direct in the same movie)
-  const uniqueItems = Array.from(new Map(combined.map((item: any) => [item.id, item])).values());
+  const ensureEntry = (item: any): EntryAcc | null => {
+    const id = Number(item?.id);
+    if (!Number.isFinite(id) || id <= 0) return null;
+    const mediaType: 'movie' | 'tv' =
+      item.media_type === 'tv' || (!item.media_type && !item.title && Boolean(item.name || item.first_air_date))
+        ? 'tv'
+        : 'movie';
+    const key = `${mediaType}-${id}`;
+    const existing = merged.get(key);
+    if (existing) {
+      if (!existing.base.poster_path && item.poster_path) {
+        existing.base = { ...item, ...existing.base, poster_path: item.poster_path };
+      }
+      return existing;
+    }
+    const acc: EntryAcc = {
+      base: item,
+      mediaType,
+      hasCast: false,
+      castCharacter: '',
+      crewRoles: [],
+      crewDepartments: [],
+    };
+    merged.set(key, acc);
+    return acc;
+  };
 
-  return uniqueItems.map((item: any) => ({
-    ...formatBasicItemData(item),
-    media_type: item.media_type || (item.title ? "movie" : "tv"),
-    character: item.character || item.job || null
-  }));
+  for (const item of rawCast) {
+    if (isTalkOrSelfShow(item)) continue;
+    const entry = ensureEntry(item);
+    if (!entry) continue;
+    entry.hasCast = true;
+    const ch = String(item?.character || '').trim();
+    if (ch && !entry.castCharacter) {
+      entry.castCharacter = ch;
+    }
+  }
+
+  for (const item of rawCrew) {
+    if (isTalkOrSelfShow(item)) continue;
+    const entry = ensureEntry(item);
+    if (!entry) continue;
+    const roleLabel = String(item?.job || item?.department || 'Crew').trim();
+    const deptLabel = String(item?.department || '').trim();
+    if (roleLabel && !entry.crewRoles.some((r) => r.toLowerCase() === roleLabel.toLowerCase())) {
+      entry.crewRoles.push(roleLabel);
+      entry.crewDepartments.push(deptLabel);
+    } else if (deptLabel && !entry.crewDepartments.some((d) => d.toLowerCase() === deptLabel.toLowerCase())) {
+      entry.crewDepartments.push(deptLabel);
+    }
+  }
+
+  return Array.from(merged.values()).map((entry) => {
+    const crewPairs = entry.crewRoles.map((role, idx) => ({
+      role,
+      dept: entry.crewDepartments[idx] || '',
+    }));
+    crewPairs.sort((a, b) => crewRoleRank(a.role) - crewRoleRank(b.role));
+
+    const sortedCrewRoles = crewPairs.map((p) => p.role);
+    const uniqueDepts = Array.from(
+      new Set(crewPairs.map((p) => p.dept).filter(Boolean)),
+    );
+    const hasCrew = sortedCrewRoles.length > 0;
+    const creditType: 'cast' | 'crew' | 'both' =
+      entry.hasCast && hasCrew ? 'both' : entry.hasCast ? 'cast' : 'crew';
+
+    let roleSubtitle: string | null = null;
+    if (entry.hasCast && hasCrew) {
+      const crewSummary = sortedCrewRoles.slice(0, 2).join(', ');
+      roleSubtitle = entry.castCharacter ? `${entry.castCharacter} · ${crewSummary}` : `Actor · ${crewSummary}`;
+    } else if (hasCrew) {
+      roleSubtitle = sortedCrewRoles.slice(0, 3).join(', ');
+    } else if (entry.castCharacter) {
+      roleSubtitle = entry.castCharacter;
+    }
+
+    return {
+      ...formatBasicItemData(entry.base),
+      media_type: entry.mediaType,
+      character: roleSubtitle,
+      job: hasCrew ? sortedCrewRoles.slice(0, 3).join(', ') : null,
+      department: uniqueDepts[0] || null,
+      credit_type: creditType,
+      credit_roles: [
+        ...(entry.hasCast ? ['Acting'] : []),
+        ...sortedCrewRoles,
+      ],
+      credit_departments: uniqueDepts,
+    };
+  });
 };
 
 export const getPersonCombinedCredits = async (

@@ -8,10 +8,11 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { LoadingIndicator } from '../src/components/shared/LoadingIndicator';
+import { MediaImage } from '../src/components/shared/MediaFallback';
 import { Text } from 'react-native-paper';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { getSimilarMedia, getImageUrl, TMDBResult } from '../src/tmdb';
+import { getSimilarMedia, TMDBResult } from '../src/tmdb';
 import { useAppTheme } from '../src/theme';
 import { warmPaletteForMedia } from '../src/utils/colorExtractor';
 
@@ -116,9 +117,13 @@ const SimilarMoviesPage = () => {
         router.push(`/movie/${item.id}?media_type=${mType}`);
       }}
     >
-      <Image
-        source={{ uri: getImageUrl(item.poster_path, 'w342') }}
-        style={[styles.poster, { backgroundColor: colors.surfaceContainer }]}
+      <MediaImage
+        path={item.poster_path}
+        size="w342"
+        variant={item.media_type === 'tv' ? 'tv' : 'poster'}
+        label={item.title || item.name}
+        showLabel
+        style={[styles.poster, { backgroundColor: colors.surfaceContainer }] as any}
       />
       <View style={styles.movieInfo}>
         <Text style={[styles.movieTitle, { color: colors.text }]} numberOfLines={2}>

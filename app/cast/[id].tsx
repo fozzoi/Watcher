@@ -36,12 +36,16 @@ import {
   getPersonBundle,
   getImageUrl,
   isAbortError,
+  matchesPersonRoleFilter,
+  getPersonRoleFilterCounts,
+  PersonCreditRoleFilter,
   TMDBPerson,
   TMDBResult,
   TMDBImage,
 } from '../../src/tmdb';
 import { BlurTargetView } from 'expo-blur';
 import { GradientBlur } from '../../src/components/shared/GradientBlur';
+import { MediaFallback, MediaImage } from '../../src/components/shared/MediaFallback';
 import { CastDetailSkeleton } from '../../src/components/cast/CastDetailSkeleton';
 import { useAppTheme, shadows, getActiveGlowShadow, ACCENT_COLOR } from '../../src/theme';
 import { useImagePalette, warmPalette, warmPaletteForMedia, AMBIENT_PENDING_BG, AMBIENT_PENDING_BG_LIGHT } from '../../src/utils/colorExtractor';
@@ -104,6 +108,7 @@ const CreditCard = React.memo(
 
     const imagePath = item.poster_path || item.backdrop_path;
     const isAnimate = index < 8;
+    const titleText = item.title || item.name;
 
     const content = (
       <TouchableOpacity activeOpacity={0.95} onPress={handlePress}>
@@ -114,17 +119,19 @@ const CreditCard = React.memo(
             isAmbientActive ? { elevation: 0, shadowOpacity: 0 } : null,
           ]}
         >
-          <Image
-            source={{ uri: getImageUrl(imagePath || null, 'w342') }}
-            style={[styles.creditImage, { width: cardWidth, height: cardWidth * 1.5, backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer }]}
-            contentFit="cover"
-            cachePolicy="disk"
+          <MediaImage
+            path={imagePath}
+            size="w342"
+            variant={item.media_type === 'tv' ? 'tv' : 'poster'}
+            label={titleText}
+            showLabel
+            isAmbientActive={isAmbientActive}
             transition={150}
-            recyclingKey={imagePath || String(item.id)}
+            style={[styles.creditImage, { width: cardWidth, height: cardWidth * 1.5, backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainer }]}
           />
         </View>
         <Text style={[styles.creditTitle, { color: isAmbientActive ? '#FFFFFF' : colors.text }]} numberOfLines={2}>
-          {item.title || item.name}
+          {titleText}
         </Text>
         {item.character ? (
           <Text style={[styles.creditCharacter, { color: isAmbientActive ? 'rgba(255, 255, 255, 0.70)' : colors.textSecondary }]} numberOfLines={1}>
@@ -161,6 +168,8 @@ const CreditCard = React.memo(
   },
   (prev, next) =>
     prev.item.id === next.item.id &&
+    prev.item.media_type === next.item.media_type &&
+    prev.item.character === next.item.character &&
     prev.cardWidth === next.cardWidth &&
     prev.cardGap === next.cardGap &&
     prev.isAmbientActive === next.isAmbientActive &&
@@ -204,6 +213,7 @@ export default function CastDetails() {
   const topBlurTarget = useRef<any>(null);
   const [isBioExpanded, setIsBioExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<'all' | 'movie' | 'tv'>('all');
+  const [roleFilter, setRoleFilter] = useState<PersonCreditRoleFilter>('all');
   const [sortBy, setSortBy] = useState<'popular' | 'rating' | 'latest' | 'watched'>('popular');
   const [watchedIds, setWatchedIds] = useState<Set<number>>(() => {
     const history = getSavedItems('history') || [];
@@ -220,9 +230,29 @@ export default function CastDetails() {
     return unsubscribe;
   }, []);
 
-  const movieCount = useMemo(() => credits.filter((c) => c.media_type === 'movie').length, [credits]);
-  const tvCount = useMemo(() => credits.filter((c) => c.media_type === 'tv').length, [credits]);
-  const watchedCount = useMemo(() => credits.filter((c) => watchedIds.has(c.id)).length, [credits, watchedIds]);
+  const roleScopedCredits = useMemo(
+    () => credits.filter((c) => matchesPersonRoleFilter(c, roleFilter)),
+    [credits, roleFilter],
+  );
+  const movieCount = useMemo(() => roleScopedCredits.filter((c) => c.media_type === 'movie').length, [roleScopedCredits]);
+  const tvCount = useMemo(() => roleScopedCredits.filter((c) => c.media_type === 'tv').length, [roleScopedCredits]);
+  const watchedCount = useMemo(() => roleScopedCredits.filter((c) => watchedIds.has(c.id)).length, [roleScopedCredits, watchedIds]);
+
+  const roleFilterTabs = useMemo(() => {
+    const counts = getPersonRoleFilterCounts(credits);
+    const definitions: Array<{ key: PersonCreditRoleFilter; label: string }> = [
+      { key: 'acting', label: 'Acting' },
+      { key: 'producing', label: 'Producing' },
+      { key: 'directing', label: 'Directing' },
+      { key: 'writing', label: 'Writing' },
+      { key: 'crew', label: 'Other Crew' },
+    ];
+    const specific = definitions
+      .map((def) => ({ ...def, count: counts[def.key] }))
+      .filter((def) => def.count > 0 || roleFilter === def.key);
+    if (specific.length < 2) return [];
+    return [{ key: 'all' as const, label: 'All Roles', count: credits.length }, ...specific];
+  }, [credits, roleFilter]);
 
   const [isLiked, setIsLiked] = useState(false);
   const likedScale = useSharedValue(1);
@@ -316,7 +346,7 @@ export default function CastDetails() {
       }
 
       const uniqueCredits = creditsData.filter(
-        (v, i, a) => a.findIndex((t) => t.id === v.id) === i
+        (v, i, a) => a.findIndex((t) => `${t.media_type}-${t.id}` === `${v.media_type}-${v.id}`) === i
       );
 
       setCredits(uniqueCredits);
@@ -375,8 +405,8 @@ export default function CastDetails() {
 
   const sortedCredits = useMemo(() => {
     let list = credits.filter((item) => {
-      if (activeTab === 'all') return true;
-      return item.media_type === activeTab;
+      if (activeTab !== 'all' && item.media_type !== activeTab) return false;
+      return matchesPersonRoleFilter(item, roleFilter);
     });
 
     if (sortBy === 'watched') {
@@ -411,7 +441,7 @@ export default function CastDetails() {
       });
     }
     return list;
-  }, [credits, activeTab, sortBy, watchedIds]);
+  }, [credits, activeTab, roleFilter, sortBy, watchedIds]);
 
   const handleLovePress = useCallback(async () => {
     if (!person) return;
@@ -466,6 +496,8 @@ export default function CastDetails() {
   // Defer mounting remaining 80+ credits until after the screen slide animation settles
   useEffect(() => {
     setCreditsLimit(INITIAL_CREDITS);
+    setActiveTab('all');
+    setRoleFilter('all');
   }, [personId]);
 
   useEffect(() => {
@@ -571,18 +603,28 @@ export default function CastDetails() {
       <BlurTargetView ref={topBlurTarget} style={styles.fill} collapsable={false}>
         {/* Lightweight Static Hero Backdrop (Matched with Movie DetailPage) */}
         <View style={[styles.heroContainer, { height: HEADER_HEIGHT, backgroundColor: detailsBg }]} pointerEvents="none">
-          <Image
-            source={{ uri: heroImageUrl || undefined }}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            cachePolicy="disk"
-            priority="high"
-            onLoad={() => {
-              if (!palette && !paletteFailed && heroImageUrl) {
-                warmPalette(heroImageUrl);
-              }
-            }}
-          />
+          {heroImageUrl ? (
+            <Image
+              source={{ uri: heroImageUrl }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              cachePolicy="disk"
+              priority="high"
+              onLoad={() => {
+                if (!palette && !paletteFailed && heroImageUrl) {
+                  warmPalette(heroImageUrl);
+                }
+              }}
+            />
+          ) : (
+            <MediaFallback
+              variant="person"
+              label={person.name}
+              iconSize={52}
+              isAmbientActive={isAmbientActive}
+              style={StyleSheet.absoluteFill}
+            />
+          )}
           <LinearGradient
             colors={heroGradientColors}
             locations={[0, 0.45, 1]}
@@ -779,7 +821,7 @@ export default function CastDetails() {
                   ]}
                   numberOfLines={1}
                 >
-                  All ({credits.length})
+                  All ({roleScopedCredits.length})
                 </Text>
               </TouchableOpacity>
 
@@ -850,6 +892,54 @@ export default function CastDetails() {
               </TouchableOpacity>
             </View>
           </View>
+
+          {roleFilterTabs.length > 0 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.roleTabsScroll}
+              contentContainerStyle={styles.roleTabsContent}
+            >
+              {roleFilterTabs.map((tab) => {
+                const isActive = roleFilter === tab.key;
+                return (
+                  <TouchableOpacity
+                    key={tab.key}
+                    activeOpacity={0.8}
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                      setRoleFilter(tab.key);
+                    }}
+                    style={[
+                      styles.rolePill,
+                      {
+                        backgroundColor: isActive
+                          ? ACCENT_COLOR
+                          : (isAmbientActive ? 'rgba(255, 255, 255, 0.10)' : colors.surfaceContainer),
+                        borderColor: isActive
+                          ? ACCENT_COLOR
+                          : (isAmbientActive ? 'rgba(255, 255, 255, 0.16)' : colors.border),
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.rolePillText,
+                        {
+                          color: isActive
+                            ? '#FFFFFF'
+                            : (isAmbientActive ? 'rgba(255, 255, 255, 0.85)' : (isDark ? '#E4E4E7' : '#374151')),
+                          fontWeight: isActive ? '700' : '600',
+                        },
+                      ]}
+                    >
+                      {tab.label} ({tab.count})
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          )}
 
           <View style={[styles.filmographyTitleGroup, { marginBottom: 12 }]}>
             <Text style={[styles.sectionHeaderTitle, { fontSize: headerTitleSize, color: isAmbientActive ? '#FFFFFF' : colors.text }]}>Filmography</Text>
@@ -1013,7 +1103,7 @@ export default function CastDetails() {
                 <Ionicons name="checkmark-circle-outline" size={34} color={colors.textSecondary} />
                 <Text style={[styles.emptyWatchedText, { color: colors.textSecondary }]}>
                   {sortBy === 'watched'
-                    ? `You haven't logged any watched titles starring ${person?.name || 'this artist'} yet.`
+                    ? `You haven't logged any watched titles featuring ${person?.name || 'this artist'} yet.`
                     : 'No titles found in this category.'}
                 </Text>
               </View>
@@ -1021,7 +1111,7 @@ export default function CastDetails() {
               <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
                 {sortedCredits.slice(0, creditsLimit).map((item, index) => (
                   <CreditCard
-                    key={`${item.id}-${index}`}
+                    key={`${item.media_type}-${item.id}-${index}`}
                     item={item}
                     index={index}
                     cardWidth={CARD_WIDTH}
@@ -1321,6 +1411,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
+  },
+  roleTabsScroll: {
+    marginBottom: 14,
+  },
+  roleTabsContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 2,
+  },
+  rolePill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 18,
+    borderWidth: 1,
+  },
+  rolePillText: {
+    fontSize: 12,
   },
   mediaTypeTabsContainer: {
     flexDirection: 'row',

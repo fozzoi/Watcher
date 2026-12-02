@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { getImageUrl } from '../../tmdb';
 import QuickAddButton from './QuickAddButton';
+import { MediaFallback } from './MediaFallback';
 import { EXPLORE_CARD_WIDTH, SEARCH_CARD_WIDTH, GAP_SIZE } from '../explore/ExploreConstants';
 import { useAppTheme, shadows } from '../../theme';
 
@@ -60,9 +61,12 @@ const MovieCard = memo(
                 recyclingKey={imageUrl}
               />
             ) : (
-              <View style={[styles.placeholderCard, { width: cardWidth, height: cardHeight, backgroundColor: colors.surfaceContainer }]}>
-                <Ionicons name="film-outline" size={26} color={colors.textSecondary} />
-              </View>
+              <MediaFallback
+                variant={item.media_type === 'tv' || item.first_air_date ? 'tv' : 'poster'}
+                label={item.title || item.name}
+                showLabel
+                style={{ width: cardWidth, height: cardHeight, borderRadius: 12 }}
+              />
             )}
 
             {/* Quick Add Watchlist Heart — bare, top-right */}

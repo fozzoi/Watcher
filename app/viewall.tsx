@@ -10,9 +10,10 @@ import {
   ScrollView
 } from 'react-native';
 import { LoadingIndicator } from '../src/components/shared/LoadingIndicator';
+import { MediaImage } from '../src/components/shared/MediaFallback';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { LegendList } from '@legendapp/list/react-native';
-import { getImageUrl, TMDBResult, getDiscoverMedia, fetchMoreContentByType } from '../src/tmdb';
+import { TMDBResult, getDiscoverMedia, fetchMoreContentByType } from '../src/tmdb';
 import { Ionicons, Feather } from '@expo/vector-icons';
 import { ShimmerBlock } from '../src/components/shared/Shimmer';
 import { useAppTheme } from '../src/theme';
@@ -175,9 +176,13 @@ const ViewAllPage = () => {
         router.push(`/movie/${item.id}?media_type=${mType}`);
       }}
     >
-      <Image
-        source={{ uri: getImageUrl(item.poster_path, 'w342') }}
-        style={[styles.cardImage, { backgroundColor: colors.surfaceContainer }]}
+      <MediaImage
+        path={item.poster_path}
+        size="w342"
+        variant={item.media_type === 'tv' ? 'tv' : 'poster'}
+        label={item.title || item.name}
+        showLabel
+        style={[styles.cardImage, { backgroundColor: colors.surfaceContainer }] as any}
       />
       <View style={styles.ratingBadge}>
          <Ionicons name="star" size={10} color="#FFD700" />

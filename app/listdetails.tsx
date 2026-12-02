@@ -12,6 +12,7 @@ import {
   StatusBar 
 } from 'react-native';
 import { LoadingIndicator } from '../src/components/shared/LoadingIndicator';
+import { MediaImage } from '../src/components/shared/MediaFallback';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons, MaterialIcons, Feather } from '@expo/vector-icons';
@@ -399,9 +400,13 @@ const ListDetails = ({ route }: any) => {
       style={styles.movieCard}
       onPress={() => handleMoviePress(item)}
     >
-      <Image
-        source={{ uri: getImageUrl(item.poster_path, IMAGE_SIZES.THUMBNAIL) }}
-        style={[styles.cardImage, { backgroundColor: colors.surfaceContainerHigh }, selectedMovie?.id === item.id && [styles.selectedMovieCard, { backgroundColor: colors.primaryContainer, borderColor: colors.primary, ...getActiveGlowShadow(colors.primary) }]]}
+      <MediaImage
+        path={item.poster_path}
+        size={IMAGE_SIZES.THUMBNAIL}
+        variant={item.media_type === 'tv' ? 'tv' : 'poster'}
+        label={item.title || item.name}
+        showLabel
+        style={[styles.cardImage, { backgroundColor: colors.surfaceContainerHigh }, selectedMovie?.id === item.id && [styles.selectedMovieCard, { backgroundColor: colors.primaryContainer, borderColor: colors.primary, ...getActiveGlowShadow(colors.primary) }]] as any}
       />
       <Text style={[styles.cardTitle, { color: colors.text, fontSize: 12 }]} numberOfLines={2}>
         {item.title || item.name}
@@ -424,9 +429,13 @@ const ListDetails = ({ route }: any) => {
       <View style={styles.detailsContent}> 
         {/* Movie Header */}
         <View style={styles.headerContainer}>
-          <Image
-            source={{ uri: getImageUrl(selectedMovie.poster_path, IMAGE_SIZES.POSTER_DETAIL) }}
-            style={[styles.posterImage, { backgroundColor: colors.surfaceContainerHigh }]}
+          <MediaImage
+            path={selectedMovie.poster_path}
+            size={IMAGE_SIZES.POSTER_DETAIL}
+            variant={selectedMovie.media_type === 'tv' ? 'tv' : 'poster'}
+            label={selectedMovie.title || selectedMovie.name}
+            showLabel
+            style={[styles.posterImage, { backgroundColor: colors.surfaceContainerHigh }] as any}
           />
           <View style={styles.headerInfo}>
             <Text style={[styles.movieTitle, { color: colors.text }]}>
@@ -514,13 +523,12 @@ const ListDetails = ({ route }: any) => {
                     router.push(`/cast/${item.id}`);
                   }}
                 >
-                  <Image
-                    source={{ 
-                      uri: item.profile_path 
-                        ? getImageUrl(item.profile_path, IMAGE_SIZES.PROFILE)
-                        : 'https://via.placeholder.com/185x278?text=No+Image'
-                    }}
-                    style={[styles.castImage, { backgroundColor: colors.surfaceContainer }]}
+                  <MediaImage
+                    path={item.profile_path}
+                    size={IMAGE_SIZES.PROFILE}
+                    variant="person"
+                    label={item.name}
+                    style={[styles.castImage, { backgroundColor: colors.surfaceContainer }] as any}
                   />
                   <Text style={[styles.castName, { color: colors.text }]} numberOfLines={1}>{item.name}</Text>
                   <Text style={[styles.characterName, { color: colors.textSecondary }]} numberOfLines={1}>{item.character}</Text>
@@ -588,13 +596,12 @@ const ListDetails = ({ route }: any) => {
                 ) : (
                   episodes.map((episode) => (
                     <View key={`episode-${episode.id}`} style={[styles.episodeCard, { backgroundColor: colors.surfaceContainer, borderColor: colors.border }]}>
-                      <Image 
-                        source={{ 
-                          uri: episode.still_path 
-                            ? getImageUrl(episode.still_path, IMAGE_SIZES.STILL)
-                            : 'https://via.placeholder.com/300x169?text=No+Image'
-                        }}
-                        style={[styles.episodeImage, { backgroundColor: colors.surfaceContainerHigh }]}
+                      <MediaImage
+                        path={episode.still_path}
+                        size={IMAGE_SIZES.STILL}
+                        variant="still"
+                        iconSize={20}
+                        style={[styles.episodeImage, { backgroundColor: colors.surfaceContainerHigh }] as any}
                       />
                       <View style={styles.episodeContent}>
                         <Text style={[styles.episodeTitle, { color: colors.text }]}>
@@ -652,9 +659,13 @@ const ListDetails = ({ route }: any) => {
               style={styles.similarItem}
               onPress={() => handleMoviePress(item)}
             >
-              <Image
-                source={{ uri: getImageUrl(item.poster_path, IMAGE_SIZES.THUMBNAIL) }}
-                style={[styles.similarImage, { backgroundColor: colors.surfaceContainerHigh }]}
+              <MediaImage
+                path={item.poster_path}
+                size={IMAGE_SIZES.THUMBNAIL}
+                variant={item.media_type === 'tv' ? 'tv' : 'poster'}
+                label={item.title || item.name}
+                showLabel
+                style={[styles.similarImage, { backgroundColor: colors.surfaceContainerHigh }] as any}
               />
               <Text style={[styles.similarTitle, { color: colors.text }]} numberOfLines={2}>
                 {item.title || item.name}
@@ -681,11 +692,13 @@ const ListDetails = ({ route }: any) => {
 
       {/* Animated Blurred Background */}
       <View style={styles.animatedBgContainer}>
-        <Animated.Image
-          source={{ uri: getImageUrl(bgPoster, IMAGE_SIZES.BLURRED_BG) }}
-          style={[styles.blurredBackground, animatedBgStyle]}
-          blurRadius={50}
-        />
+        {bgPoster ? (
+          <Animated.Image
+            source={{ uri: getImageUrl(bgPoster, IMAGE_SIZES.BLURRED_BG) }}
+            style={[styles.blurredBackground, animatedBgStyle]}
+            blurRadius={50}
+          />
+        ) : null}
       </View>
       <View style={[styles.backgroundOverlay, { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.75)' : 'rgba(255, 255, 255, 0.85)' }]} />
 

@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, FlatList,
-  TextInput, Image, Dimensions, ScrollView, StatusBar,
+  TextInput, Dimensions, ScrollView, StatusBar,
 } from 'react-native';
 import { LoadingIndicator } from '../src/components/shared/LoadingIndicator';
+import { MediaImage } from '../src/components/shared/MediaFallback';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -16,7 +17,7 @@ import {
   LANGUAGE_OPTIONS, GENRE_OPTIONS,
   completeOnboarding, getUserPreferences, FavoriteActor,
 } from '../src/userPreferences';
-import { searchPeople, getImageUrl } from '../src/tmdb';
+import { searchPeople } from '../src/tmdb';
 import { clearExploreCache } from '../src/database';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppTheme } from '../src/theme';
@@ -180,7 +181,15 @@ const ActorStep = ({
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.selectedRow} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
           {selected.map(actor => (
             <TouchableOpacity key={actor.id} onPress={() => onToggle(actor)} style={styles.selectedActor}>
-              <Image source={{ uri: getImageUrl(actor.profile_path, 'w92') }} style={[styles.selectedActorImg, { borderColor: colors.primary }]} />
+              <MediaImage
+                path={actor.profile_path}
+                size="w92"
+                variant="person"
+                label={actor.name}
+                compact
+                style={[styles.selectedActorImg, { borderColor: colors.primary }] as any}
+                fallbackStyle={[styles.selectedActorImg, { borderColor: colors.primary }]}
+              />
               <View style={[styles.selectedActorBadge, { backgroundColor: colors.primary }]}>
                 <Ionicons name="close" size={10} color="#fff" />
               </View>
@@ -208,9 +217,13 @@ const ActorStep = ({
                 ]}
                 onPress={() => onToggle({ id: item.id, name: item.name, profile_path: item.profile_path })}
               >
-                <Image
-                  source={{ uri: getImageUrl(item.profile_path, 'w92') }}
-                  style={styles.actorRowImg}
+                <MediaImage
+                  path={item.profile_path}
+                  size="w92"
+                  variant="person"
+                  label={item.name}
+                  compact
+                  style={styles.actorRowImg as any}
                 />
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.actorRowName, { color: colors.text }]}>{item.name}</Text>
