@@ -11,11 +11,12 @@ import {
   DeviceEventEmitter,
 } from 'react-native';
 import { LoadingIndicator } from '../shared/LoadingIndicator';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons, Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import FormattedMarkdownText from '../aichat/FormattedMarkdownText';
 import { LANGUAGE_OPTIONS } from '../../userPreferences';
 import { useAppTheme, ACCENT_COLOR } from '../../theme';
 import { GLOBAL_CONFIG } from '../../tmdb';
+import { getApiAuthHeaders } from '../../apiAuth';
 import {
   buildDetailMediaKey,
   clearDetailChat,
@@ -55,6 +56,7 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
   const [messages, setMessages] = useState<DetailChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [chatError, setChatError] = useState<{ message: string; retryText: string } | null>(null);
   const scrollRef = useRef<any>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -89,6 +91,7 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
 
   // Load persisted messages for this title & listen for remote cloud sync updates
   useEffect(() => {
+    setChatError(null);
     if (!movie?.id) {
       setMessages([]);
       return;
@@ -144,6 +147,7 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     setLoading(false);
+    setChatError(null);
     setMessages([]);
     if (movie?.id) {
       await clearDetailChat({
@@ -155,11 +159,15 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
     }
   }, [movie?.id, movie?.title, movie?.name, movie?.poster_path, resolvedMediaType]);
 
-  const sendMessage = useCallback(async (customText?: string) => {
+  const sendMessage = useCallback(async (customText?: string, isRetry = false) => {
     const text = (customText || input).trim();
     if (!text || loading || !movie) return;
 
-    setInput('');
+    if (!customText) setInput('');
+    setChatError(null);
+
+    const lastMsg = messages[messages.length - 1];
+    const shouldAppendUser = !(isRetry && lastMsg?.role === 'user' && lastMsg.text.trim() === text);
     const now = Date.now();
     const userMsg: DetailChatMessage = {
       id: `${now}-u`,
@@ -167,10 +175,13 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
       text,
       timestamp: now,
     };
-    const newHistory = [...messages, userMsg];
-    setMessages(newHistory);
+    const priorHistory = (shouldAppendUser ? messages : messages.slice(0, -1)).slice(-8);
+    const newHistory = shouldAppendUser ? [...messages, userMsg] : messages;
+    if (shouldAppendUser) {
+      setMessages(newHistory);
+      void persistMessages(newHistory);
+    }
     setLoading(true);
-    void persistMessages(newHistory);
     scheduleScrollToEnd(true);
 
     try {
@@ -182,6 +193,9 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
         movie.production_countries?.[0]?.name ||
         (movie.origin_country?.length > 0 ? movie.origin_country[0] : '');
 
+      const authHeaders = await getApiAuthHeaders();
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -190,7 +204,10 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
       try {
         response = await fetch('https://watcher-api-rho.vercel.app/api/gemini', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...authHeaders,
+          },
           signal: controller.signal,
           body: JSON.stringify({
             action: 'movie_chat',
@@ -198,7 +215,7 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
             movieContext: {
               title: movie.title || movie.name,
               year: releaseYear,
-              mediaType: movie.media_type,
+              mediaType: resolvedMediaType,
               originalLanguage: origLangLabel,
               country: countryLabel,
               directors: directors.map((d: any) => d.name).join(', '),
@@ -208,7 +225,8 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
               certification: movie.certification,
               overview: movie.overview,
             },
-            history: newHistory.slice(-8),
+            history: priorHistory,
+            timezone,
             customApiKey: GLOBAL_CONFIG.customApiKey,
           }),
         });
@@ -216,17 +234,28 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
         clearTimeout(timeoutId);
       }
 
+      const data = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
+        throw new Error(data?.error || `HTTP ${response.status}`);
       }
 
-      const data = await response.json();
       if (!isMountedRef.current) return;
-      const botText = data?.result?.text || data?.result || "Couldn't retrieve answer, please try again.";
+      const rawResult = data?.result;
+      const extractedText =
+        typeof rawResult === 'string'
+          ? rawResult.trim()
+          : typeof rawResult?.text === 'string'
+            ? rawResult.text.trim()
+            : '';
+
+      if (!extractedText) {
+        throw new Error(data?.error || 'Empty AI response');
+      }
+
       const botTs = Date.now();
       const updated = [
         ...newHistory,
-        { id: `${botTs}-a`, role: 'assistant' as const, text: botText, timestamp: botTs },
+        { id: `${botTs}-a`, role: 'assistant' as const, text: extractedText, timestamp: botTs },
       ];
       setMessages(updated);
       void persistMessages(updated);
@@ -236,21 +265,17 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
       const errorMsg =
         err?.name === 'AbortError'
           ? 'Request timed out. Please try again.'
-          : 'Error connecting to AI. Please try again.';
-      const errTs = Date.now();
-      const updated = [
-        ...newHistory,
-        { id: `${errTs}-e`, role: 'assistant' as const, text: errorMsg, timestamp: errTs },
-      ];
-      setMessages(updated);
-      void persistMessages(updated);
+          : err?.message && !String(err.message).startsWith('HTTP ')
+            ? String(err.message)
+            : 'Error connecting to AI. Please try again.';
+      setChatError({ message: errorMsg, retryText: text });
     } finally {
       if (isMountedRef.current) {
         setLoading(false);
         scheduleScrollToEnd(true);
       }
     }
-  }, [input, loading, movie, messages, releaseYear, directors, genres, persistMessages, scheduleScrollToEnd]);
+  }, [input, loading, movie, messages, releaseYear, resolvedMediaType, directors, genres, persistMessages, scheduleScrollToEnd]);
 
   return (
     <View style={styles.container}>
@@ -351,6 +376,31 @@ export const MovieChatSection: React.FC<MovieChatSectionProps> = ({
             >
               <LoadingIndicator size="small" color={isAmbientActive ? '#FFFFFF' : colors.primary} />
               <Text style={[styles.loadingText, { color: isAmbientActive ? 'rgba(255, 255, 255, 0.70)' : colors.textSecondary }]}>Analyzing title...</Text>
+            </View>
+          )}
+          {chatError && !loading && (
+            <View
+              style={[
+                styles.bubble,
+                styles.botBubble,
+                styles.errorBubble,
+                {
+                  backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.08)' : colors.surfaceContainerHigh,
+                  borderColor: isAmbientActive ? 'rgba(255, 255, 255, 0.16)' : colors.border,
+                },
+              ]}
+            >
+              <Text style={[styles.errorText, { color: isAmbientActive ? 'rgba(255, 255, 255, 0.78)' : colors.textSecondary }]}>
+                {chatError.message}
+              </Text>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                style={styles.retryRow}
+                onPress={() => sendMessage(chatError.retryText, true)}
+              >
+                <Feather name="rotate-cw" size={12} color={isAmbientActive ? '#FFFFFF' : colors.primary} />
+                <Text style={[styles.retryText, { color: isAmbientActive ? '#FFFFFF' : colors.primary }]}>Try again</Text>
+              </TouchableOpacity>
             </View>
           )}
         </ScrollView>
@@ -507,6 +557,23 @@ const styles = StyleSheet.create({
   loadingText: {
     color: C.mutedSoft,
     fontSize: 13,
+  },
+  errorBubble: {
+    gap: 8,
+  },
+  errorText: {
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  retryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+  },
+  retryText: {
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   inputContainer: {
     flexDirection: 'row',

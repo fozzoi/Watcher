@@ -59,6 +59,7 @@ import { MovieDetailSkeleton } from '../../src/components/movie/MovieDetailSkele
 import MovieMediaGallery from '../../src/components/movie/MovieMediaGallery';
 import MovieTorrentModal from '../../src/components/movie/MovieTorrentModal';
 import { useAppTheme, getActiveGlowShadow, ACCENT_COLOR } from '../../src/theme';
+import { getApiAuthHeaders } from '../../src/apiAuth';
 import {
   buildDetailMediaKey,
   DetailVibeEntry,
@@ -685,26 +686,57 @@ const MovieAIPanel = React.memo(({
     setLensInsight(null);
     const timeoutId = setTimeout(() => controller.abort(), 25000);
     try {
+      const authHeaders = await getApiAuthHeaders();
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
       const response = await fetch('https://watcher-api-rho.vercel.app/api/gemini', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders,
+        },
         signal: controller.signal,
         body: JSON.stringify({
           action: 'lens',
           title: movie.title || movie.name,
-          mediaType: movie.media_type,
+          mediaType: resolvedMediaType,
           year: (movie.release_date || movie.first_air_date)?.substring(0, 4) || '',
           overview: movie.overview?.slice(0, 500) || '',
+          timezone,
           customApiKey: GLOBAL_CONFIG.customApiKey,
         }),
       });
+      const data = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(`Request failed (${response.status})`);
+        throw new Error(data?.error || `Request failed (${response.status})`);
       }
-      const data = await response.json();
       if (!isMountedRef.current) return;
-      if (data?.result) setLensInsight(data.result);
-      else setLensError(data?.error || 'No insight returned.');
+
+      const raw = data?.result && typeof data.result === 'object' ? data.result : null;
+      const normalized = raw
+        ? {
+            worthIt: typeof raw.worthIt === 'string' ? raw.worthIt.trim() : '',
+            vibe: typeof raw.vibe === 'string' ? raw.vibe.trim() : '',
+            whatItsActuallyAbout:
+              typeof raw.whatItsActuallyAbout === 'string' ? raw.whatItsActuallyAbout.trim() : '',
+            certificationWarning:
+              typeof raw.certificationWarning === 'string' ? raw.certificationWarning.trim() : '',
+            whatYoullSee: typeof raw.whatYoullSee === 'string' ? raw.whatYoullSee.trim() : '',
+            friendVerdict: typeof raw.friendVerdict === 'string' ? raw.friendVerdict.trim() : '',
+          }
+        : null;
+
+      const hasContent = Boolean(
+        normalized &&
+          (normalized.worthIt ||
+            normalized.vibe ||
+            normalized.whatItsActuallyAbout ||
+            normalized.certificationWarning ||
+            normalized.whatYoullSee ||
+            normalized.friendVerdict)
+      );
+
+      if (hasContent && normalized) setLensInsight(normalized);
+      else setLensError(data?.error || 'No insight returned. Please try again.');
     } catch (e: any) {
       if (!isMountedRef.current) return;
       if (e?.name === 'AbortError') {
@@ -716,7 +748,7 @@ const MovieAIPanel = React.memo(({
       clearTimeout(timeoutId);
       if (isMountedRef.current) setLensLoading(false);
     }
-  }, [movie]);
+  }, [movie, resolvedMediaType]);
 
   const fetchAiRecommendations = useCallback(async () => {
     if (!movie || (!movie.title && !movie.name)) return;
@@ -822,7 +854,9 @@ const MovieAIPanel = React.memo(({
             </View>
           ) : lensError ? (
             <View>
-              <Text style={[styles.aiErrorText, { color: isAmbientActive ? 'rgba(255, 255, 255, 0.70)' : colors.textSecondary }]}>Couldn't load insight.</Text>
+              <Text style={[styles.aiErrorText, { color: isAmbientActive ? 'rgba(255, 255, 255, 0.70)' : colors.textSecondary }]}>
+                {lensError || "Couldn't load insight."}
+              </Text>
               <TouchableOpacity activeOpacity={0.8} onPress={fetchLensInsight} style={styles.aiRetry}>
                 <Feather name="rotate-cw" size={13} color={isAmbientActive ? '#FFFFFF' : colors.primary} />
                 <Text style={[styles.aiRetryText, { color: isAmbientActive ? '#FFFFFF' : colors.primary }]}>Try again</Text>
@@ -830,10 +864,14 @@ const MovieAIPanel = React.memo(({
             </View>
           ) : lensInsight ? (
             <View>
-              <View style={[styles.aiVerdictPill, { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.12)' : colors.badgeBg }]}>
-                <Text style={[styles.aiVerdictText, { color: isAmbientActive ? '#FFFFFF' : colors.primary }]}>{lensInsight.worthIt}</Text>
-              </View>
-              <Text style={[styles.aiFriendVerdict, { color: isAmbientActive ? '#FFFFFF' : colors.text }]}>"{lensInsight.friendVerdict}"</Text>
+              {lensInsight.worthIt ? (
+                <View style={[styles.aiVerdictPill, { backgroundColor: isAmbientActive ? 'rgba(255, 255, 255, 0.12)' : colors.badgeBg }]}>
+                  <Text style={[styles.aiVerdictText, { color: isAmbientActive ? '#FFFFFF' : colors.primary }]}>{lensInsight.worthIt}</Text>
+                </View>
+              ) : null}
+              {lensInsight.friendVerdict ? (
+                <Text style={[styles.aiFriendVerdict, { color: isAmbientActive ? '#FFFFFF' : colors.text }]}>"{lensInsight.friendVerdict}"</Text>
+              ) : null}
               {lensInsight.vibe ? (
                 <View style={styles.aiField}>
                   <Text style={[styles.aiFieldLabel, { color: isAmbientActive ? 'rgba(255, 255, 255, 0.65)' : colors.textSecondary }]}>Vibe</Text>
