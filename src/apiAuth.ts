@@ -59,7 +59,9 @@ let cachedDeviceHeaders: Record<string, string> | null = null;
 
 function getDeviceHeaders(): Record<string, string> {
   if (cachedDeviceHeaders) return cachedDeviceHeaders;
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    'x-client-platform': Platform.OS,
+  };
   const deviceName = Device.deviceName || [Device.brand, Device.modelName].filter(Boolean).join(' ');
   if (deviceName) headers['x-device-name'] = String(deviceName).slice(0, 120);
   if (Device.modelName) headers['x-device-model'] = String(Device.modelName).slice(0, 120);
