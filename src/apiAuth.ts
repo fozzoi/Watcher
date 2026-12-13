@@ -1,5 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { AxiosRequestConfig } from 'axios';
+import Constants from 'expo-constants';
+import * as Device from 'expo-device';
+import { Platform } from 'react-native';
 
 /**
  * Reads the cloud session token that `cloudSync` stores and turns it into an
@@ -52,13 +55,31 @@ export async function getApiAuthToken(options: { forceRefresh?: boolean } = {}):
   return pendingRead;
 }
 
+let cachedDeviceHeaders: Record<string, string> | null = null;
+
+function getDeviceHeaders(): Record<string, string> {
+  if (cachedDeviceHeaders) return cachedDeviceHeaders;
+  const headers: Record<string, string> = {};
+  const deviceName = Device.deviceName || [Device.brand, Device.modelName].filter(Boolean).join(' ');
+  if (deviceName) headers['x-device-name'] = String(deviceName).slice(0, 120);
+  if (Device.modelName) headers['x-device-model'] = String(Device.modelName).slice(0, 120);
+  if (Device.brand) headers['x-device-brand'] = String(Device.brand).slice(0, 80);
+  const osLabel = [Device.osName || Platform.OS, Device.osVersion].filter(Boolean).join(' ');
+  if (osLabel) headers['x-device-os'] = String(osLabel).slice(0, 80);
+  const appVersion = Constants.expoConfig?.version;
+  if (appVersion) headers['x-app-version'] = String(appVersion).slice(0, 40);
+  cachedDeviceHeaders = headers;
+  return headers;
+}
+
 /**
- * Headers to spread into an axios request. Returns `{}` when signed out, so it
- * is always safe to merge into an existing header object.
+ * Headers to spread into an axios request. Always includes device metadata and
+ * adds Authorization when signed in.
  */
 export async function getApiAuthHeaders(): Promise<Record<string, string>> {
   const token = await getApiAuthToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  const deviceHeaders = getDeviceHeaders();
+  return token ? { ...deviceHeaders, Authorization: `Bearer ${token}` } : deviceHeaders;
 }
 
 /** Merge auth headers into an axios config without discarding caller headers. */

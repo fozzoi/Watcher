@@ -2313,22 +2313,22 @@ const fetchFreshPersonalisedContent = async (
   const runPromise = (async () => {
     try {
       const getOpts = (): TmdbRequestOptions => ({ priority: refreshState.priority });
-      const defaultWorldLangs = ['hi', 'ko', 'ja', 'fr', 'es'];
-      const userLangs = (languages && languages.length > 0) ? languages : ['en'];
-      const langSlice = Array.from(new Set([
-        ...userLangs,
-        ...defaultWorldLangs.slice(0, Math.max(0, 6 - userLangs.length)),
-      ]));
+      const userLangs = Array.from(new Set((languages && languages.length > 0 ? languages : ['en']).filter(Boolean)));
+      const langFilter = userLangs.join('|');
+      const hasNonEnglish = userLangs.some((l) => l !== 'en');
+      const langSlice = userLangs;
       const actorSlice = (favoriteActors || []).slice(0, 4);
       const genreSlice = (genreIds && genreIds.length > 0) ? genreIds.slice(0, 4) : [28, 35, 878];
       const remainingLangs = langSlice.slice(1);
+      const todayStr = new Date().toISOString().split('T')[0];
+      const genreFilterParam = gId ? { with_genres: gId } : {};
 
-      // Phase 1: 5 core requests
+      // Phase 1: 5 core requests — scoped to user's selected onboarding language(s)
       const [coreTrending, coreTv, coreTopRated, coreUpcoming, coreLang0Movies] = await Promise.all([
-        getTrendingMovies(1, gId, getOpts()),
-        getTrendingTV(1, gId, getOpts()),
-        getTopRated(1, gId, getOpts()),
-        getUpcomingMovies(1, getOpts()),
+        discoverMovies({ with_original_language: langFilter, sort_by: 'popularity.desc', ...genreFilterParam }, 1, getOpts()),
+        discoverTV({ with_original_language: langFilter, sort_by: 'popularity.desc', ...genreFilterParam }, 1, getOpts()),
+        discoverMovies({ with_original_language: langFilter, sort_by: 'vote_average.desc', 'vote_count.gte': hasNonEnglish ? 25 : 200, ...genreFilterParam }, 1, getOpts()),
+        discoverMovies({ with_original_language: langFilter, 'primary_release_date.gte': todayStr, sort_by: 'popularity.desc', ...genreFilterParam }, 1, getOpts()),
         getLanguageMovies(langSlice[0], 1, gId, getOpts()),
       ]);
 
@@ -2348,12 +2348,12 @@ const fetchFreshPersonalisedContent = async (
         return null;
       }
 
-      // Phase 2: fetch remaining discovery shelves
+      // Phase 2: fetch remaining discovery shelves (also scoped to selected languages)
       const [secondaryBase, lang0Tv, remainingLangResults, actorResults, genreResults] = await Promise.all([
         Promise.all([
-          getHiddenGems(1, gId, getOpts()),
-          getNostalgicMovies(1, gId, getOpts()),
-          getAnimatedMovies(1, gId, getOpts()),
+          discoverMovies({ with_original_language: langFilter, 'vote_average.gte': 7.5, 'vote_count.gte': hasNonEnglish ? 15 : 100, 'vote_count.lte': 3000, sort_by: 'vote_average.desc', ...genreFilterParam }, 1, getOpts()),
+          discoverMovies({ with_original_language: langFilter, 'primary_release_date.gte': '1990-01-01', 'primary_release_date.lte': '2005-12-31', sort_by: 'popularity.desc', ...genreFilterParam }, 1, getOpts()),
+          discoverMovies({ with_original_language: langFilter, with_genres: gId ? `${ANIME_GENRE_ID},${gId}` : `${ANIME_GENRE_ID}`, sort_by: 'popularity.desc' }, 1, getOpts()),
         ]),
         getLanguageTV(langSlice[0], 1, gId, getOpts()),
         Promise.all(remainingLangs.flatMap(lang => [
@@ -2374,7 +2374,7 @@ const fetchFreshPersonalisedContent = async (
         })),
         Promise.all(genreSlice.map(async (genreId: number) => {
           try {
-            const movies = await getMoviesByGenre(genreId, 1, getOpts());
+            const movies = await discoverMovies({ with_original_language: langFilter, with_genres: genreId, sort_by: 'popularity.desc' }, 1, getOpts());
             return { genreId, items: movies.slice(0, 15) };
           } catch {
             return null;
@@ -2394,8 +2394,8 @@ const fetchFreshPersonalisedContent = async (
       const actorData = actorResults.filter(Boolean);
       const genreData = genreResults.filter(Boolean);
 
-      const todayStr = new Date().toISOString().split('T')[0];
       const twoYearsAgoStr = `${new Date().getFullYear() - 2}-01-01`;
+      const minHeroVotes = hasNonEnglish ? 5 : 20;
 
       // Filter strictly for currently released movies (no upcoming, unreleased, or future dates)
       const releasedTrending = coreTrending.filter((m: any) => {
@@ -2405,7 +2405,7 @@ const fetchFreshPersonalisedContent = async (
           relDate <= todayStr &&
           relDate >= twoYearsAgoStr &&
           m.poster_path &&
-          (m.vote_count || 0) >= 20
+          (m.vote_count || 0) >= minHeroVotes
         );
       });
       const heroMovies = releasedTrending.length >= 5 
