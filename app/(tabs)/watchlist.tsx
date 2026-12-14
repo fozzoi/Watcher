@@ -23,6 +23,7 @@ import {
 import { LegendList } from '@legendapp/list/react-native';
 import { Image } from 'expo-image';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { withApiAuth } from '../../src/apiAuth';
 import {
   getSavedItems,
   addSavedItem,
@@ -786,7 +787,7 @@ const WatchListPage = () => {
           ...payload,
           customApiKey: GLOBAL_CONFIG.customApiKey,
         },
-        { timeout: 25000 },
+        await withApiAuth({ timeout: 25000 }),
       );
 
       if (response.data.results && response.data.results.length > 0) {
