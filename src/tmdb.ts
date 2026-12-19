@@ -2172,6 +2172,27 @@ export const searchPeople = async (
   }
 };
 
+export const getTrendingPeople = async (
+  page: number = 1,
+  options?: TmdbRequestOptions,
+): Promise<TMDBPerson[]> => {
+  try {
+    const data = await fetchWithCache("/trending/person/week", { page }, options);
+    return (data.results || [])
+      .filter((person: any) => person?.profile_path)
+      .map((person: any) => ({
+        id: person.id,
+        name: person.name,
+        profile_path: person.profile_path,
+        popularity: person.popularity,
+        known_for_department: person.known_for_department
+      }));
+  } catch (error) {
+    if (options?.throwOnError) throw error;
+    return [];
+  }
+};
+
 export const searchGenres = async (query: string): Promise<{ id: number; name: string }[]> => {
   try {
     const [movieGenres, tvGenres] = await Promise.all([ fetchWithCache("/genre/movie/list"), fetchWithCache("/genre/tv/list") ]);

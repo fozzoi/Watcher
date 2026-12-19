@@ -2,7 +2,7 @@ import React, { useState, useCallback, useRef } from "react";
 import {
   View,
   Text,
-  ScrollView,
+  FlatList,
   TouchableOpacity,
   StyleSheet,
   Animated,
@@ -153,8 +153,32 @@ const HistoryPage = () => {
     );
   };
 
+  const flatRows = React.useMemo(() => {
+    const rows: Array<
+      | { kind: 'header'; title: string }
+      | { kind: 'item'; item: HistoryItem; globalIndex: number; isFirst: boolean; isLast: boolean }
+    > = [];
+    let offset = 0;
+    for (const [group, items] of Object.entries(groupedHistory)) {
+      if (items.length > 0) {
+        rows.push({ kind: 'header', title: group });
+        items.forEach((item, idx) => {
+          rows.push({
+            kind: 'item',
+            item,
+            globalIndex: offset + idx,
+            isFirst: idx === 0,
+            isLast: idx === items.length - 1,
+          });
+        });
+        offset += items.length;
+      }
+    }
+    return rows;
+  }, [groupedHistory]);
+
   return (
-    <ScrollView style={[styles.container, { paddingTop: insets.top + 10, backgroundColor: colors.background }]}>
+    <View style={[styles.container, { paddingTop: insets.top + 10, backgroundColor: colors.background }]}>
       {/* --- Themed Clear History Dialog --- */}
       <ThemedDialog
         visible={isAlertVisible}
@@ -179,29 +203,34 @@ const HistoryPage = () => {
         </TouchableOpacity>
       </View>
 
-      {Object.entries(groupedHistory).map(([group, items], groupIndex) =>
-        items.length > 0 ? (
-          <View key={group} style={styles.groupContainer}>
-            <Text style={[styles.groupTitle, { color: colors.primary }]}>{group}</Text>
-            <View style={[styles.itemsContainer, { backgroundColor: colors.surfaceContainer, borderColor: colors.border }]}>
-              {items.map((item, index) => {
-                let groupOffset = 0;
-                for (let i = 0; i < groupIndex; i++) {
-                  groupOffset += Object.values(groupedHistory)[i].length;
-                }
-                return renderHistoryItem(item, index, groupOffset, index === items.length - 1);
-              })}
+      <FlatList
+        data={flatRows}
+        keyExtractor={(row, idx) => row.kind === 'header' ? `h-${row.title}` : `i-${row.globalIndex}-${idx}`}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
+        renderItem={({ item: row }) => {
+          if (row.kind === 'header') {
+            return <Text style={[styles.groupTitle, { color: colors.primary, marginTop: 12 }]}>{row.title}</Text>;
+          }
+          return (
+            <View
+              style={[
+                { backgroundColor: colors.surfaceContainer, borderColor: colors.border, borderLeftWidth: 1, borderRightWidth: 1, overflow: 'hidden' },
+                row.isFirst && { borderTopWidth: 1, borderTopLeftRadius: 12, borderTopRightRadius: 12 },
+                row.isLast && { borderBottomWidth: 1, borderBottomLeftRadius: 12, borderBottomRightRadius: 12, marginBottom: 12 },
+              ]}
+            >
+              {renderHistoryItem(row.item, row.globalIndex, 0, row.isLast)}
             </View>
+          );
+        }}
+        ListEmptyComponent={
+          <View style={styles.emptyContainer}>
+            <Text style={[styles.emptyText, { color: colors.text }]}>No search history yet.</Text>
           </View>
-        ) : null
-      )}
-
-      {history.length === 0 && (
-        <View style={styles.emptyContainer}>
-          <Text style={[styles.emptyText, { color: colors.text }]}>No search history yet.</Text>
-        </View>
-      )}
-    </ScrollView>
+        }
+      />
+    </View>
   );
 };
 

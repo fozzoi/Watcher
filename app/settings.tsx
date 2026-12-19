@@ -786,13 +786,6 @@ const Settings = () => {
         <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>APPEARANCE</Text>
         <View style={[styles.card, { backgroundColor: colors.surfaceContainer }]}>
           <ToggleRow 
-            title="Dark Mode" 
-            subtitle={isDark ? "Dark theme active" : "Light theme active"} 
-            value={isDark} 
-            onValueChange={toggleTheme} 
-          />
-          <SettingSeparator />
-          <ToggleRow 
             title="Dynamic Material Colors" 
             subtitle={useMaterialYou ? "Active (Extracting system palette from wallpaper)" : "Inactive (Using Watcher Red accent)"} 
             value={useMaterialYou} 

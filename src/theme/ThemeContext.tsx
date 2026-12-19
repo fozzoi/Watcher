@@ -56,8 +56,8 @@ const ThemeContext = createContext<ThemeContextType>({
 });
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const systemScheme = useDeviceColorScheme();
-  const [themeMode, setThemeModeState] = useState<ThemeMode>('dark');
+  useDeviceColorScheme();
+  const [themeMode] = useState<ThemeMode>('dark');
   const [useMaterialYou, setUseMaterialYouState] = useState<boolean>(false);
   const [ambientTheming, setAmbientThemingState] = useState<boolean>(true);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -65,14 +65,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     (async () => {
       try {
-        const [savedMode, savedMat, savedAmbient] = await Promise.all([
-          AsyncStorage.getItem(THEME_STORAGE_KEY),
+        const [savedMat, savedAmbient] = await Promise.all([
           AsyncStorage.getItem(MATERIAL_YOU_STORAGE_KEY),
           AsyncStorage.getItem(AMBIENT_THEME_STORAGE_KEY),
         ]);
-        if (savedMode === 'dark' || savedMode === 'light' || savedMode === 'system') {
-          setThemeModeState(savedMode as ThemeMode);
-        }
         if (savedMat !== null) {
           setUseMaterialYouState(savedMat === 'true');
         }
@@ -84,19 +80,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     })();
   }, []);
 
-  const setThemeMode = async (mode: ThemeMode) => {
-    setThemeModeState(mode);
-    try {
-      await AsyncStorage.setItem(THEME_STORAGE_KEY, mode);
-    } catch {}
-  };
+  const setThemeMode = async (_mode: ThemeMode) => {};
 
-  const isDark = themeMode === 'system' ? systemScheme !== 'light' : themeMode === 'dark';
+  const isDark = true;
 
-  const toggleTheme = async () => {
-    const nextMode = isDark ? 'light' : 'dark';
-    await setThemeMode(nextMode);
-  };
+  const toggleTheme = async () => {};
 
   const setUseMaterialYou = async (enabled: boolean) => {
     setUseMaterialYouState(enabled);

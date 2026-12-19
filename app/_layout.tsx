@@ -264,13 +264,16 @@ export default function RootLayout() {
       try {
         initDb();
         await performMigration();
-        await loadGlobalConfig();
         setDatabaseReady(true);
-        // Non-blocking background sync
+        // Non-blocking background config & sync so splash screen hides immediately
+        loadGlobalConfig()
+          .then(() => {
+            if (GLOBAL_CONFIG.aiEnabled) {
+              performAiBackgroundSync().catch(() => {});
+            }
+          })
+          .catch(() => {});
         prepareCloudSessionOnStartup().catch((e) => console.warn('Cloud session warning:', e));
-        if (GLOBAL_CONFIG.aiEnabled) {
-          performAiBackgroundSync().catch(() => {});
-        }
       } catch (e) {
         console.error('Database init failed:', e);
       }
