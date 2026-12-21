@@ -39,6 +39,8 @@ export interface GradientBlurProps {
   blurTarget?: React.RefObject<any> | null;
   /** Explicit blur tint ('dark' | 'light'). Defaults to isDark ? 'dark' : 'light'. */
   tint?: 'dark' | 'light';
+  /** Peak opacity of the edge gradient scrim (0-1). Default: 0.72. */
+  scrimOpacity?: number;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -72,6 +74,7 @@ export const GradientBlur: React.FC<GradientBlurProps> = ({
   intensity = 70,
   blurTarget,
   tint,
+  scrimOpacity = 0.72,
   style,
 }) => {
   const { colors, isDark } = useAppTheme();
@@ -104,21 +107,22 @@ export const GradientBlur: React.FC<GradientBlurProps> = ({
   }, [blurTarget]);
 
   const scrim = useMemo(() => {
-    const strong = withAlpha(base, 0.48);
-    const upperMid = withAlpha(base, 0.34);
-    const lowerMid = withAlpha(base, 0.18);
-    const soft = withAlpha(base, 0.07);
+    const peak = Math.max(0, Math.min(1, scrimOpacity));
+    const strong = withAlpha(base, peak);
+    const upperMid = withAlpha(base, peak * 0.74);
+    const lowerMid = withAlpha(base, peak * 0.42);
+    const soft = withAlpha(base, peak * 0.16);
     const clear = withAlpha(base, 0);
     return (position === 'top'
       ? [strong, upperMid, lowerMid, soft, clear]
       : [clear, soft, lowerMid, upperMid, strong]) as [string, string, string, string, string];
-  }, [base, position]);
+  }, [base, position, scrimOpacity]);
 
   const mask = useMemo(
     () =>
       (position === 'top'
-        ? ['#000', 'rgba(0,0,0,0.86)', 'rgba(0,0,0,0.60)', 'rgba(0,0,0,0.26)', 'transparent']
-        : ['transparent', 'rgba(0,0,0,0.26)', 'rgba(0,0,0,0.60)', 'rgba(0,0,0,0.86)', '#000']) as [string, string, string, string, string],
+        ? ['#000', 'rgba(0,0,0,0.92)', 'rgba(0,0,0,0.72)', 'rgba(0,0,0,0.34)', 'transparent']
+        : ['transparent', 'rgba(0,0,0,0.34)', 'rgba(0,0,0,0.72)', 'rgba(0,0,0,0.92)', '#000']) as [string, string, string, string, string],
     [position]
   );
 

@@ -5,6 +5,7 @@ import { Platform, Dimensions, View, StyleSheet, TouchableOpacity, DeviceEventEm
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { BlurView, BlurTargetView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useAppTheme, shadows } from '../../src/theme';
 import { GradientBlur } from '../../src/components/shared/GradientBlur';
 import { MediaQuickActionSheet } from '../../src/components/shared/MediaQuickActionSheet';
@@ -150,12 +151,7 @@ const CustomTabBar = ({ targetRef, targetReady }: { targetRef: any; targetReady:
 
     return (
         <View style={localStyles.overlayContainer} pointerEvents="box-none">
-            {/* <GradientBlur
-                position="bottom"
-                height={DOCK_MARGIN_BOTTOM + TAB_BAR_HEIGHT + 20}
-                intensity={70}
-                blurTarget={blurEnabled ? targetRef : null}
-            /> */}
+//
             <Animated.View
                 style={[
                     localStyles.pillContainer,
@@ -164,22 +160,24 @@ const CustomTabBar = ({ targetRef, targetReady }: { targetRef: any; targetReady:
                     },
                 ]}
             >
-                <View style={[localStyles.pillInner, { borderColor: colors.divider }]}>
+                <View style={[localStyles.pillInner, { borderColor: isDark ? 'rgba(255,255,255,0.14)' : colors.divider }]}>
                     {blurEnabled && (
                         <BlurView
                             key="tab-bar-blur"
-                            intensity={70}
+                            intensity={90}
                             tint={isDark ? 'dark' : 'light'}
                             style={StyleSheet.absoluteFill}
                             blurTarget={targetRef}
                             blurMethod="dimezisBlurView"
                         />
                     )}
-                    <View
-                        style={[
-                            StyleSheet.absoluteFill, 
-                            { backgroundColor: isDark ? 'rgba(28, 28, 30, 0.45)' : 'rgba(255, 255, 255, 0.70)' }
-                        ]}
+                    <LinearGradient
+                        colors={
+                            isDark
+                                ? ['rgba(28, 28, 32, 0.38)', 'rgba(14, 14, 18, 0.66)']
+                                : ['rgba(255, 255, 255, 0.62)', 'rgba(255, 255, 255, 0.80)']
+                        }
+                        style={StyleSheet.absoluteFill}
                         pointerEvents="none"
                     />
                     <View style={localStyles.tabBarInner}>
@@ -297,10 +295,11 @@ export default function TabLayout() {
             {/* Global Context Quick Action Sheet */}
             <MediaQuickActionSheet />
 
-            {/* Status-bar edge: soft scrim fade (avoids double MaskedView+dimezisBlurView pass over live feed) */}
+            {/* Status-bar edge: stronger smooth gradient fade (avoids double MaskedView+dimezisBlurView pass) */}
             <GradientBlur
                 position="top"
-                height={insets.top + 44}
+                height={insets.top + 56}
+                scrimOpacity={0.78}
             />
         </View>
     );
