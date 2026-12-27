@@ -15,7 +15,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-adaptive-icon.png",
         "monochromeImage": "./assets/android-monochrome-icon.png",
-        "backgroundColor": "#FF3314"
+        "backgroundColor": "#FE3614"
       },
       "package": "com.thewatcher.dev",
       "runtimeVersion": {
